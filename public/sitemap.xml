@@ -13,4 +13,7 @@
     <xhtml:link rel="alternate" hreflang="ja-JP" href="https://concrete-pre-pour-checklist.vercel.app/ja/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://concrete-pre-pour-checklist.vercel.app/" />
   </url>
+  <url>
+    <loc>https://concrete-pre-pour-checklist.vercel.app/concrete-pre-pour-inspection-checklist/</loc>
+  </url>
 </urlset>
