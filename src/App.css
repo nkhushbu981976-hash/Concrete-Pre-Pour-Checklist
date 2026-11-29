@@ -836,6 +836,22 @@ textarea {
 .template-note strong { color: #183653; }
 .checklist-row-expanded .requirement-cell small { color: var(--teal, var(--cc-teal)); font-weight: 700; }
 
+.settings-project-info-link {
+  margin-top: 14px;
+  padding: 13px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  border: 1px solid var(--border, var(--cc-border));
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.settings-project-info-link strong { color: var(--navy, var(--cc-navy)); }
+.project-information-panel.is-guided { outline: 3px solid var(--teal, var(--cc-teal)); outline-offset: 3px; }
+
 /* Before-pour notice and footer */
 .notice-panel {
   margin-bottom: 20px;
@@ -2821,6 +2837,10 @@ textarea {
 
 @media screen and (min-width: 351px) and (max-width: 380px) {
   .screen-only .topbar .brand span { display: none; }
+}
+
+@media screen and (min-width: 701px) {
+  .project-setup-area > .project-information-panel { grid-column: 1 / -1; }
 }
 
 .screen-only .sample-template-library-summary,

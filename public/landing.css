@@ -150,6 +150,8 @@ html[lang="ja-JP"] h1 { line-height: 1.5; letter-spacing: 0.01em; }
 .site-footer { margin-top: 35px; border-top: 1px solid var(--line); background: #fff; }
 .footer-inner { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #637587; font-size: 11px; }
 .footer-inner span:first-child { color: var(--navy); font-weight: 800; }
+.language-links { display: flex; gap: 12px; }
+.language-links a { color: #536a7b; }
 
 @media (max-width: 760px) {
   .container { width: min(100% - 32px, 620px); }

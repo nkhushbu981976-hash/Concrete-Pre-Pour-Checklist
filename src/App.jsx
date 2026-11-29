@@ -413,6 +413,7 @@ export default function App() {
   const [draggedItemId, setDraggedItemId] = useState(null)
   const isMobileLayout = useSyncExternalStore(subscribeToMobileLayout, getMobileLayoutSnapshot, getMobileLayoutServerSnapshot)
   const [showProjectDetails, setShowProjectDetails] = useState(false)
+  const [guideProjectInformation, setGuideProjectInformation] = useState(false)
   const [saveMessage, setSaveMessage] = useState(() => storageLoadWarning ? `Save Failed — ${storageLoadWarning}` : 'Saved')
   const [newTemplateName, setNewTemplateName] = useState('')
   const [templateSourceElement, setTemplateSourceElement] = useState(() => data.element)
@@ -437,6 +438,22 @@ export default function App() {
   const initialDataRef = useRef(data)
   const { project, element, level, floorLevel, location, drawing, revision, inspector, date, contractor,
     engineer, reportDesign, selectedTemplateId, customTemplates, items } = data
+
+  const openProjectInformation = () => {
+    setShowProjectDetails(true)
+    setGuideProjectInformation(true)
+    setActivePage('workspace')
+  }
+
+  useEffect(() => {
+    if (activePage !== 'workspace' || !guideProjectInformation) return
+    const section = document.getElementById('project-information-panel')
+    if (!section) return
+    section.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    section.focus({ preventScroll: true })
+    const timer = window.setTimeout(() => setGuideProjectInformation(false), 2400)
+    return () => window.clearTimeout(timer)
+  }, [activePage, guideProjectInformation])
 
   useEffect(() => {
     try { localStorage.setItem(LANGUAGE_KEY, language) } catch { /* Language preference is optional; inspection storage remains independent. */ }
@@ -526,7 +543,7 @@ export default function App() {
       window.clearTimeout(openWatchdog)
       window.clearTimeout(cleanupTimer)
       window.removeEventListener('beforeprint', onBeforePrint)
-      window.removeEventListener('afterprint', finishPrint)
+      window.removeEventListener('afterprint', onAfterPrint)
       printMedia?.removeEventListener?.('change', onPrintMediaChange)
     }
   }, [printReady])
@@ -1109,7 +1126,7 @@ export default function App() {
           {activePage === 'workspace' && <>
           <section className="current-project-summary" aria-labelledby="current-project-heading">
             <div className="project-summary-copy"><span className="summary-kicker">{readingText(tr(activePage === 'dashboard' ? 'CURRENT PROJECT' : 'CURRENT INSPECTION'))}</span><h1 id="current-project-heading">{project.trim() || readingText(tr('Project details not entered'))}</h1><p>{project.trim() ? readingText(`${tr(element)} ${tr('inspection')} · ${dateText}`) : readingText(tr('Add project details before recording this inspection.'))}</p></div>
-            <button type="button" className="setup-shortcut" onClick={() => { setShowProjectDetails(true); setActivePage('settings') }}>{project.trim() ? tr('Edit project details') : tr('Enter project details')}</button>
+            <button type="button" className="setup-shortcut" onClick={openProjectInformation}>{project.trim() ? tr('Edit project details') : tr('Enter project details')}</button>
             <dl className="project-summary-facts"><div><dt>{readingText(tr('Structural element'))}</dt><dd>{readingText(tr(element))}</dd></div>{floorLevel.trim() && <div><dt>{readingText(tr('Floor / Level'))}</dt><dd>{readingText(tr(floorLevel))}</dd></div>}<div><dt>{readingText(tr('Location / Grid'))}</dt><dd>{location.trim() || tr('Not specified')}</dd></div><div><dt>{readingText(tr('Inspection date'))}</dt><dd>{dateText}</dd></div>{drawing.trim() && <div><dt>{readingText(tr('Drawing'))}</dt><dd>{drawing}{revision.trim() ? ` · ${revision}` : ''}</dd></div>}{inspector.trim() && <div><dt>{readingText(tr('Inspector'))}</dt><dd>{inspector}</dd></div>}</dl>
           </section>
 
@@ -1141,7 +1158,7 @@ export default function App() {
 
           {['workspace', 'settings', 'templates'].includes(activePage) && <section className="project-setup-area" id="project-setup-area">
             <h2 className="mobile-area-title">{readingText(tr(activePage === 'templates' ? 'My Templates' : activePage === 'settings' ? 'Settings' : 'Project & Setup'))}</h2>
-            {activePage === 'workspace' && <section className="panel">
+            {activePage === 'workspace' && <section className={`panel project-information-panel${guideProjectInformation ? ' is-guided' : ''}`} id="project-information-panel" tabIndex="-1">
               <div className="section-heading"><div><h2>{readingText(tr('Project information'))}</h2><p>{project.trim() ? `${tr(element)} · ${location.trim() || tr('Location not specified')} · ${dateText}` : tr('Project details are missing. Enter them before recording the inspection.')}</p></div><button className="section-toggle" type="button" aria-expanded={showProjectDetails} aria-controls="project-information-fields" onClick={() => setShowProjectDetails(value => !value)}>{showProjectDetails ? tr('Hide details') : project.trim() ? tr('Edit details') : tr('Enter project details')}</button></div>
               <div className="form-grid" id="project-information-fields" hidden={!showProjectDetails}>
                 <label>{readingText(tr('Project name'))}<input value={project} onChange={e => field('project', e.target.value)} placeholder={tr('e.g. Residential Apartment Building')} /></label>
@@ -1156,7 +1173,7 @@ export default function App() {
                 <label>{readingText(tr('Engineer'))}<input value={engineer} onChange={e => field('engineer', e.target.value)} placeholder={tr('Name')} /></label>
               </div>
             </section>}
-            {activePage === 'settings' && <section className="panel report-settings-panel"><div className="section-heading"><div><h2>{readingText(tr('Report Preferences'))}</h2><p>{readingText(tr('Choose the existing report presentation for future print previews.'))}</p></div></div><label className="settings-select-label">{readingText(tr('PDF report design'))}<select value={reportDesign} onChange={e => field('reportDesign', e.target.value)}>{DESIGNS.map(value => <option key={value} value={value}>{tr(value)}</option>)}</select></label></section>}
+            {activePage === 'settings' && <section className="panel report-settings-panel"><div className="section-heading"><div><h2>{readingText(tr('Report Preferences'))}</h2><p>{readingText(tr('Choose the existing report presentation for future print previews.'))}</p></div></div><label className="settings-select-label">{readingText(tr('PDF report design'))}<select value={reportDesign} onChange={e => field('reportDesign', e.target.value)}>{DESIGNS.map(value => <option key={value} value={value}>{tr(value)}</option>)}</select></label><div className="settings-project-info-link"><strong>{readingText(tr('Project information'))}</strong><button type="button" className="secondary-button" onClick={openProjectInformation}>{tr('Enter project details')}</button></div></section>}
             {activePage === 'workspace' && level === 'Custom' && customTemplates.some(template => template.id === selectedTemplateId) && <section className="panel workspace-template-tools"><div><h2>{readingText(tr('Custom template'))}: {activeTemplateName}</h2><p>{readingText(tr('Checklist edits can be saved back to this reusable template.'))}</p></div><div className="custom-template-actions"><button type="button" className="secondary-button" onClick={updateCustomTemplate}>{tr('Update custom template')}</button><button type="button" className="danger-button" onClick={deleteTemplate}>{tr('Delete custom template')}</button></div></section>}
             {activePage === 'templates' && <>
               <section className="panel template-library-panel"><div className="section-heading"><div><h2>{readingText(tr('Create or copy a template'))}</h2><p>{readingText(tr('Templates are separate from active inspection records. Creating one will not change your current checklist.'))}</p></div></div>
