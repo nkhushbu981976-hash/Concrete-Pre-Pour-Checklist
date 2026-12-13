@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/concrete-pre-pour-inspection-checklist",
+      "destination": "/concrete-pre-pour-inspection-checklist/",
+      "permanent": true
+    }
+  ]
+}
