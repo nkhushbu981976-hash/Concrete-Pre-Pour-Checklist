@@ -23,6 +23,16 @@ function getCaptionChoice(caption) {
   return caption ? CUSTOM_CAPTION : ''
 }
 
+export function StatusSegmentedControl({ status, onChange, number, language = 'en', showAllReadings = false, mobile = false }) {
+  const tr = value => translate(value, language)
+  const readingText = value => <JapaneseReadingText language={language} showAll={showAllReadings}>{value}</JapaneseReadingText>
+  return <div className={`status-segmented-control${mobile ? ' mobile-status-control' : ''}`} role="group" aria-label={`${tr('Set status for item')} ${number}`}>
+    {STATUSES.map(value => {
+      const token = value === 'N/A' ? 'n-a' : value.toLowerCase().replace(' ', '-')
+      return <button type="button" key={value} className={`status-choice status-choice-${token} ${status === value ? 'is-selected' : ''}`} aria-pressed={status === value} onClick={() => onChange(value)}>{readingText(tr(value))}</button>
+    })}
+  </div>
+}
 
 export function SubCheckList({ subChecks = [], onChange, compact = false, status = 'Pending', language = 'en', showAllReadings = false, editable = false, onLabelChange, onAdd, onRemove }) {
   const tr = value => translate(value, language)
@@ -43,7 +53,7 @@ export function SubCheckList({ subChecks = [], onChange, compact = false, status
   </fieldset>
 }
 
-export default function ChecklistItemCard({ item, number, language = 'en', showAllReadings = false, canReorder = false, canMoveUp = false, canMoveDown = false, onMoveUp, onMoveDown, onDragStart, onDragOver, onDrop, onDragEnd, showCriteria, editableQuickChecks = false, onItemChange, onSubCheckChange, onSubCheckLabelChange, onAddSubCheck, onRemoveSubCheck, onNotesChange, onAddAction, onEditAction, onRemoveAction, onAddEvidence, onRemoveEvidence, onEditEvidence, onRemove }) {
+export default function ChecklistItemCard({ item, number, language = 'en', showAllReadings = false, canReorder = false, canMoveUp = false, canMoveDown = false, onMoveUp, onMoveDown, onDragStart, onDragOver, onDrop, onDragEnd, showCriteria, standardReference = '', editableQuickChecks = false, onItemChange, onSubCheckChange, onSubCheckLabelChange, onAddSubCheck, onRemoveSubCheck, onNotesChange, onAddAction, onEditAction, onRemoveAction, onAddEvidence, onEditEvidence, onRemove }) {
   const tr = value => translate(value, language)
   const readingText = value => <JapaneseReadingText language={language} showAll={showAllReadings}>{value}</JapaneseReadingText>
   const [photos, setPhotos] = useState([])
@@ -70,11 +80,12 @@ export default function ChecklistItemCard({ item, number, language = 'en', showA
     <div className="item-card-main">
       <div className="item-number">{readingText(tr('ITEM'))} {String(number).padStart(2, '0')}{canReorder && <div className="item-reorder-controls"><button type="button" className="drag-item-handle" draggable aria-label={tr('Drag to reorder')} title={tr('Drag to reorder')} onDragStart={event => { event.dataTransfer.setData('text/plain', item.id); event.dataTransfer.effectAllowed = 'move'; onDragStart?.(item.id) }}>↕</button><button type="button" onClick={onMoveUp} disabled={!canMoveUp}>{tr('Move up')}</button><button type="button" onClick={onMoveDown} disabled={!canMoveDown}>{tr('Move down')}</button></div>}</div>
       <details className="item-section category-editor-section"><summary>{readingText(tr('Edit category'))} <span>{readingText(item.category || tr('GENERAL'))}</span></summary><div className="item-section-body"><label className="field-label">{readingText(tr('Category'))}<input aria-label={tr('Category')} value={item.category} onChange={e => onItemChange('category', e.target.value)} placeholder={tr('Category (e.g. FORMWORK)')} /></label></div></details>
-      <label className="field-label">{readingText(tr('Inspection item'))}<textarea aria-label={tr('Inspection requirement')} value={item.requirement} onChange={e => onItemChange('requirement', e.target.value)} placeholder={tr('Inspection requirement')} rows="2" /></label>
+      <label className="field-label">{readingText(tr('Inspection requirement'))}<textarea aria-label={tr('Inspection requirement')} value={item.requirement} onChange={e => onItemChange('requirement', e.target.value)} placeholder={tr('Inspection requirement')} rows="2" /></label>
       {showCriteria && <label className="field-label criteria-field">{readingText(tr('Acceptance criteria'))}<textarea aria-label={tr('Acceptance criteria')} value={item.criteria} onChange={e => onItemChange('criteria', e.target.value)} placeholder={tr('Acceptance criteria / inspection reference')} rows="2" /></label>}
+      {standardReference && <p className="standard-reference-field"><strong>{readingText(tr('Standard reference'))}:</strong> {readingText(tr(standardReference))}</p>}
       <SubCheckList subChecks={item.subChecks || []} onChange={onSubCheckChange} status={item.status} language={language} showAllReadings={showAllReadings} editable={editableQuickChecks} onLabelChange={onSubCheckLabelChange} onAdd={onAddSubCheck} onRemove={onRemoveSubCheck} />
     </div>
-    <div className="status-cell"><label className="field-label">{readingText(tr('Status'))}<select className={`status-select status-${item.status.toLowerCase().replace(' ', '-')}`} value={item.status} onChange={e => onItemChange('status', e.target.value)}>{STATUSES.map(status => <option key={status} value={status}>{tr(status)}</option>)}</select>{language === 'ja' && <small className="reading-status-label">{readingText(tr(item.status))}</small>}</label></div>
+    <div className="status-cell"><span className="field-label status-control-label">{readingText(tr('Status'))}</span><StatusSegmentedControl status={item.status} onChange={value => onItemChange('status', value)} number={number} language={language} showAllReadings={showAllReadings} />{language === 'ja' && <small className="reading-status-label">{readingText(tr(item.status))}</small>}</div>
     <div className="item-card-sections">
       <details className="item-section"><summary>{readingText(tr('Notes'))} <span>{item.notes?.observations || item.notes?.comments ? tr('• filled') : tr('Add notes')}</span></summary><div className="item-section-body"><label className="field-label">{readingText(tr('Inspection observations'))}<textarea value={item.notes?.observations ?? item.remarks ?? ''} onChange={e => onNotesChange('observations', e.target.value)} rows="2" placeholder={tr('Record site observations')} /></label><label className="field-label">{readingText(tr('General comments'))}<textarea value={item.notes?.comments || ''} onChange={e => onNotesChange('comments', e.target.value)} rows="2" placeholder={tr('Additional comments')} /></label></div></details>
             <details className="item-section">

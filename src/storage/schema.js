@@ -4,6 +4,7 @@ export const STORAGE_VERSION = 4
 export const STATUSES = ['Pending', 'OK', 'Not OK', 'N/A']
 export const ACTION_STATUSES = ['Open', 'In Progress', 'Completed']
 export const EVIDENCE_TYPES = ['Before', 'After', 'General Inspection']
+const SUPPORTED_ELEMENTS = ['Slab', 'Beam', 'Column', 'Footing', 'Retaining Wall', 'Staircase', 'Shear Wall', 'Water Tank', 'Raft Foundation', 'RCC Drainage']
 
 export function normalizeAction(action, index = 0) {
   return {
@@ -78,7 +79,7 @@ export function cleanTemplateItems(items, prefix = 'template-item') {
 export function migrateInspectionData(saved, base, keyOf) {
   const version = Number(saved.storageVersion ?? saved.version ?? 1)
   if (!Number.isFinite(version) || version < 1) throw new Error('Saved inspection data has an invalid version.')
-  const element = ['Slab', 'Beam', 'Column', 'Footing'].includes(saved.element) ? saved.element : 'Slab'
+  const element = SUPPORTED_ELEMENTS.includes(saved.element) ? saved.element : 'Slab'
   const level = ['Standard', 'Detailed'].includes(saved.level) ? saved.level : 'Standard'
   const templates = { ...base.templates, ...(saved.templates || {}) }
 
@@ -94,7 +95,7 @@ export function migrateInspectionData(saved, base, keyOf) {
   const customTemplates = Array.isArray(saved.customTemplates)
     ? saved.customTemplates.map((template, index) => {
       const id = typeof template?.id === 'string' && template.id ? template.id : createId(`custom-${index + 1}`)
-      const templateElement = ['Slab', 'Beam', 'Column', 'Footing'].includes(template?.element) ? template.element : 'Slab'
+      const templateElement = SUPPORTED_ELEMENTS.includes(template?.element) ? template.element : 'Slab'
       return {
         id,
         name: String(template?.name || 'Custom template'),

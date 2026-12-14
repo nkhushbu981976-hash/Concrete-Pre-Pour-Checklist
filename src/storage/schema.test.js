@@ -26,6 +26,29 @@ test('migration keeps project, templates and history while upgrading schema vers
   assert.equal(migrated.inspectionHistory[0].items[0].notes.observations, 'Archived note')
 })
 
+test('new structure profiles survive migration without changing storage version or record shape', () => {
+  const saved = {
+    ...baseState(),
+    element: 'Raft Foundation',
+    level: 'Detailed',
+    selectedTemplateId: 'Raft Foundation-Detailed',
+    items: [{ id: 'raft-1', category: 'REINFORCEMENT', requirement: 'Top and bottom mats checked', criteria: 'Per approved drawings', status: 'OK', mediaIds: ['photo-raft'] }],
+    templates: { 'Raft Foundation-Standard': [{ id: 'raft-template-1', requirement: 'Retain this profile', status: 'Pending' }] },
+    customTemplates: [{ id: 'custom-drain', name: 'Drain detail', element: 'RCC Drainage', items: [{ id: 'drain-1', requirement: 'Invert checked' }] }],
+    inspectionHistory: [{ id: 'history-water', element: 'Water Tank', level: 'Standard', items: [{ id: 'tank-1', requirement: 'Waterstop checked', status: 'N/A' }] }],
+  }
+  const migrated = migrateInspectionData(saved, baseState(), keyOf)
+  assert.equal(migrated.storageVersion, 4)
+  assert.equal(migrated.element, 'Raft Foundation')
+  assert.equal(migrated.level, 'Detailed')
+  assert.equal(migrated.items[0].status, 'OK')
+  assert.deepEqual(migrated.items[0].mediaIds, ['photo-raft'])
+  assert.equal(migrated.templates['Raft Foundation-Standard'][0].requirement, 'Retain this profile')
+  assert.equal(migrated.customTemplates[0].element, 'RCC Drainage')
+  assert.equal(migrated.inspectionHistory[0].element, 'Water Tank')
+  assert.equal(Object.hasOwn(migrated.items[0], 'standardReference'), false)
+})
+
 test('floor level migrates safely and is preserved in active and archived inspections', () => {
   const saved = {
     ...baseState(),

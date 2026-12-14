@@ -3,9 +3,10 @@ import { createId } from './utils/ids.js'
 import { STORAGE_VERSION, normalizeItem, normalizeItems as normalizeSchemaItems, cleanTemplateItems as cleanSchemaTemplateItems, migrateInspectionData, collectMediaIds } from './storage/schema.js'
 import { preparePhoto, putPhoto, getPhoto, getPhotos, deletePhoto, createPhotoUrl, revokePhotoUrl } from './storage/mediaDb.js'
 import { archiveSnapshot, makeRestoredInspection } from './storage/history.js'
-import ChecklistItemCard, { SubCheckList } from './components/ChecklistItemCard.jsx'
+import ChecklistItemCard, { StatusSegmentedControl, SubCheckList } from './components/ChecklistItemCard.jsx'
 import { createBackup, parseBackup, importBackup } from './storage/backup.js'
 import { getReferencePdf, removeReferencePdf, saveReferencePdf } from './storage/referencePdfDb.js'
+import { getCompanyProfile, saveCompanyProfile } from './storage/companyProfileDb.js'
 import { LANGUAGE_KEY, localizeItem, translate, translateMessage, translateConfirm } from './i18n.js'
 import JapaneseReadingText from './components/JapaneseReadingText.jsx'
 import slabSamplePhotoUrl from './assets/sample-inspections/slab-pre-pour.jpg'
@@ -29,10 +30,25 @@ import footingFormworkDetailPhotoUrl from './assets/sample-inspections/footing-f
 
 const STORAGE_KEY = 'concretecheck-inspection-v1'
 const STORAGE_RECOVERY_KEY = `${STORAGE_KEY}-recovery`
-const ELEMENTS = ['Slab', 'Beam', 'Column', 'Footing']
+const COMPANY_PROFILE_EMPTY = { name: '', address: '', phone: '', email: '', website: '', registrationNumber: '', logoBlob: null }
+const CORE_ELEMENTS = ['Slab', 'Beam', 'Column', 'Footing']
+const DIRECT_ELEMENTS = [...CORE_ELEMENTS, 'Retaining Wall', 'Staircase']
+const OTHER_STRUCTURE_ELEMENTS = ['Shear Wall', 'Water Tank', 'Raft Foundation', 'RCC Drainage']
+const ELEMENTS = [...DIRECT_ELEMENTS, ...OTHER_STRUCTURE_ELEMENTS]
+const CATEGORY_DESCRIPTIONS = {
+  Slab: 'Check slab formwork, reinforcement, embedded items and concrete readiness.',
+  Beam: 'Check beam formwork, main bars, stirrups, connections and placement readiness.',
+  Column: 'Check column set-out, reinforcement cage, ties, connections and formwork.',
+  Footing: 'Check footing set-out, founding preparation, reinforcement and placement readiness.',
+  'Retaining Wall': 'Check foundation, stem and heel/toe reinforcement, drainage and joints.',
+  Staircase: 'Check flight and landing geometry, reinforcement, supports and concrete preparation.',
+  'Shear Wall': 'Check wall reinforcement, boundaries, openings, coupling beams and embeds.',
+  'Water Tank': 'Check base and wall reinforcement, waterstops, openings and concrete preparation.',
+  'Raft Foundation': 'Check formation, top/bottom mats, starters, cover, services and pour sequence.',
+  'RCC Drainage': 'Check drainage base, walls, top slab, openings, invert, reinforcement and joints.',
+}
 const LEVELS = ['Standard', 'Detailed']
 const FLOOR_LEVEL_PRESETS = ['Basement', 'Ground Floor', 'First Floor', 'Second Floor', 'Third Floor', 'Fourth Floor', 'Roof Floor']
-const STATUSES = ['Pending', 'OK', 'Not OK', 'N/A']
 const DESIGNS = ['Professional', 'Detailed', 'Compact']
 const FILTER_OPTIONS = ['All', 'Pending', 'OK', 'Not OK', 'N/A']
 const MOBILE_LAYOUT_QUERY = '(max-width: 600px)'
@@ -40,7 +56,7 @@ let storageLoadWarning = ''
 let storageLoadBlocked = false
 let unreadableStorageBackup = null
 
-function MobileChecklistItem({ item, number, showCriteria, language = 'en', showAllReadings = false, canReorder = false, canMoveUp = false, canMoveDown = false, onMoveUp, onMoveDown, onShowCriteria, onStatusChange, onSubCheckChange, onOpen }) {
+function MobileChecklistItem({ item, number, showCriteria, standardReference = '', language = 'en', showAllReadings = false, canReorder = false, canMoveUp = false, canMoveDown = false, onMoveUp, onMoveDown, onShowCriteria, onStatusChange, onSubCheckChange, onOpen }) {
   const tr = value => translate(value, language)
   const text = value => <JapaneseReadingText language={language} showAll={showAllReadings}>{value}</JapaneseReadingText>
   const notesCount = [item.notes?.observations || item.remarks, item.notes?.comments].filter(value => String(value || '').trim()).length
@@ -50,10 +66,10 @@ function MobileChecklistItem({ item, number, showCriteria, language = 'en', show
   return <article className={`mobile-item-preview mobile-status-${item.status.toLowerCase().replace(' ', '-')}`}>
     <div className="mobile-item-preview-top"><span className="mobile-item-number">{tr('ITEM')} {String(number).padStart(2, '0')}</span>{canReorder && <div className="mobile-item-order-controls"><button type="button" disabled={!canMoveUp} aria-label={tr('Move item up')} onClick={onMoveUp}>↑</button><button type="button" disabled={!canMoveDown} aria-label={tr('Move item down')} onClick={onMoveDown}>↓</button></div>}</div>
     <h3>{text(item.requirement?.trim() || tr('Untitled inspection item'))}</h3>
-    <div className="mobile-item-criteria"><strong>{text(tr('Acceptance criteria'))}</strong>{showCriteria ? <p>{text(item.criteria?.trim() || tr('No acceptance criteria entered.'))}</p> : <p className="criteria-hidden">{text(tr('Hidden ·'))} <button type="button" onClick={onShowCriteria}>{text(tr('Show criteria'))}</button></p>}</div>
-    <SubCheckList subChecks={item.subChecks || []} onChange={onSubCheckChange} compact status={item.status} language={language} showAllReadings={showAllReadings} />
+    <details className="mobile-item-criteria"><summary><strong>{text(tr('Acceptance criteria'))}</strong>{!showCriteria && <span>{text(tr('Hidden ·'))}</span>}</summary>{showCriteria ? <><p>{text(item.criteria?.trim() || tr('No acceptance criteria entered.'))}</p>{standardReference && <p className="standard-reference-field"><strong>{text(tr('Standard reference'))}:</strong> {text(tr(standardReference))}</p>}</> : <p className="criteria-hidden">{text(tr('Hidden ·'))} <button type="button" onClick={onShowCriteria}>{text(tr('Show criteria'))}</button></p>}</details>
+    {(item.subChecks || []).length > 0 && <details className="mobile-item-quick-checks"><summary>{text(tr('Quick checks'))}<span>{item.subChecks.filter(check => check.checked).length}/{item.subChecks.length}</span></summary><SubCheckList subChecks={item.subChecks || []} onChange={onSubCheckChange} compact status={item.status} language={language} showAllReadings={showAllReadings} /></details>}
     <div className="mobile-item-counts"><span>{notesCount} {text(tr('notes'))}</span><span>{photos} {text(tr('photos'))}</span><span>{actions.length} {text(tr('actions'))} · {openActions} {text(tr('Open'))}</span></div>
-    <div className="mobile-status-control" role="group" aria-label={`${tr('Set status for item')} ${number}`}>{STATUSES.map(status => <button type="button" key={status} className={`status-choice status-choice-${status.toLowerCase().replace(' ', '-')} ${item.status === status ? 'is-selected' : ''}`} aria-pressed={item.status === status} onClick={() => onStatusChange(status)}>{tr(status)}</button>)}</div>
+    <StatusSegmentedControl status={item.status} onChange={onStatusChange} number={number} language={language} showAllReadings={showAllReadings} mobile />
     <button type="button" className="mobile-open-item" onClick={onOpen}>{tr('Open full inspection')} <span aria-hidden="true">→</span></button>
   </article>
 }
@@ -107,7 +123,36 @@ function StructuralIcon({ element }) {
     {element === 'Beam' && <><path d="M7 14h58v12H7zM15 26v19m42-19v19M9 45h54M17 14v12m13-12v12m13-12v12m13-12v12" /></>}
     {element === 'Column' && <><path d="M25 7h22v38H25zM20 7h32v7H20zM20 45h32v6H20zM13 51h46" /><path d="M30 19h12m-12 8h12m-12 8h12" /></>}
     {element === 'Footing' && <><path d="M12 35h48v12H12zM25 11h22v24H25zM7 47h58" /><path d="M18 39v8m12-8v8m12-8v8m12-8v8" /></>}
+    {!CORE_ELEMENTS.includes(element) && <><path d="M8 45h56M12 45V20l24-12 24 12v25M20 45V28h32v17M28 28v17m8-17v17m8-17v17" /><path d="M8 20h48" /></>}
   </svg>
+}
+
+function DashboardStructureIcon({ element }) {
+  const iconPaths = {
+    'Retaining Wall': <><path d="M9 46h54M18 13h22v33H18zM40 19h17v27H40z" /><path d="M18 22h22M18 31h22M18 40h22M45 25h7m-7 9h7M12 16l6-3" /></>,
+    Staircase: <><path d="M8 46h56M12 46V36h12V26h12V16h12V8h12v38" /><path d="M18 40h4m8-10h4m8-10h4m8-8h4" /></>,
+    'Shear Wall': <><path d="M22 8h28v40H22zM17 8h38M17 48h38" /><path d="M28 14v28m8-28v28m8-28v28M17 20h5m-5 8h5m-5 8h5m28-16h5m-5 8h5m-5 8h5" /></>,
+    'Water Tank': <><path d="M14 17h44v31H14zM11 17h50M20 11h32v6" /><path d="M19 32c4-4 8 4 12 0s8 4 12 0 8 4 12 0" /><path d="M21 48v4m30-4v4" /></>,
+    'Raft Foundation': <><path d="M8 41h56v9H8zM17 16h10v25m28-25H45v25M12 45v5m12-5v5m12-5v5m12-5v5m12-5v5" /><path d="M12 13h48M21 21h2m28 0h2" /></>,
+    'RCC Drainage': <><path d="M10 15v33h52V15M10 15h52M17 22v19h38V22" /><path d="M17 35c5-5 9 5 14 0s9 5 14 0 7 2 10 0M7 48h58" /></>,
+  }
+  return <svg className="structure-icon" viewBox="0 0 72 56" aria-hidden="true" focusable="false">
+    {element === 'Slab' && <><path d="m8 19 28-11 28 11-28 11L8 19Z" /><path d="m8 19 28 11 28-11v8L36 39 8 27v-8Zm12 12v8m16-2v8m16-14v8" /></>}
+    {element === 'Beam' && <><path d="M7 14h58v12H7zM15 26v19m42-19v19M9 45h54M17 14v12m13-12v12m13-12v12m13-12v12" /></>}
+    {element === 'Column' && <><path d="M25 7h22v38H25zM20 7h32v7H20zM20 45h32v6H20zM13 51h46" /><path d="M30 19h12m-12 8h12m-12 8h12" /></>}
+    {element === 'Footing' && <><path d="M12 35h48v12H12zM25 11h22v24H25zM7 47h58" /><path d="M18 39v8m12-8v8m12-8v8m12-8v8" /></>}
+    {iconPaths[element]}
+  </svg>
+}
+
+function NavigationIcon({ name }) {
+  const paths = {
+    dashboard: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
+    workspace: <><path d="M8 4.5h8M9 3h6v3H9z" /><rect x="5" y="5" width="14" height="16" rx="2" /><path d="M8 10h8M8 14h8M8 18h5" /></>,
+    inspections: <><path d="M4 6h16M4 12h16M4 18h10" /><circle cx="18" cy="18" r="3" /></>,
+    more: <><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></>,
+  }
+  return <svg className="mobile-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{paths[name]}</svg>
 }
 
 // [category, inspection requirement, suggested acceptance reference, quick sub-check reminders]
@@ -194,7 +239,105 @@ const T = {
   },
 }
 
+// These profile checklists are practical prompts. Project documents and the
+// inspection plan govern every acceptance decision; this map is display-only.
+const EXPANSION_PROFILES = {
+  'Retaining Wall': [
+    ['DRAWINGS & FOUNDATION','Wall location, base geometry and founding preparation match approved details','Check alignment, base width, heel/toe geometry, founding preparation and levels against approved project drawings and specifications.'],
+    ['REINFORCEMENT','Stem and base reinforcement match approved details','Check bar arrangement, size, spacing, anchorage and splice locations against the approved reinforcement drawings.'],
+    ['REINFORCEMENT','Heel, toe and shear-key reinforcement is complete where detailed','Verify heel/toe bars and any shown shear key reinforcement against the approved drawings; do not assume a shear key is required.'],
+    ['REINFORCEMENT','Cover and reinforcement supports are secure','Check project-specified cover, spacers, chairs and stability of the reinforcement before and during placement as required by the method statement.'],
+    ['DRAINAGE & EMBEDMENTS','Drainage provisions and embedded items are coordinated','Check specified drainage layer, filter, outlets, weep holes, sleeves and waterstops against approved details; confirm openings are clear and secured.'],
+    ['FORMWORK & JOINTS','Formwork and construction joints are ready for placement','Check line, dimensions, bracing, cleanliness, joint location/preparation and specified waterstop continuity against project documents.'],
+    ['REINFORCEMENT','Wall corners, returns and construction interfaces are detailed','Check bar continuity, anchorage and laps at corners, returns and interfaces against approved details.'],
+    ['PRE-POUR READINESS','Testing, access and placement preparations are complete','Confirm approved mix, sampling/testing plan, access, compaction equipment, placement sequence, curing preparation and required release per the ITP and method statement.'],
+  ],
+  Staircase: [
+    ['DRAWINGS & GEOMETRY','Flight, landing and support geometry match approved drawings','Check flight width, waist profile, landings, levels, riser/tread layout and openings against coordinated architectural and structural drawings.'],
+    ['FORMWORK','Flight and landing formwork is stable and correctly set out','Check soffit profile, step forms, landing levels, line, dimensions, bracing, tight joints and cleanliness against approved details.'],
+    ['REINFORCEMENT','Flight and waist reinforcement matches approved details','Check main and distribution reinforcement, bar position, anchorage and continuity through the flight and landings against drawings.'],
+    ['REINFORCEMENT','Landing reinforcement and support connections are complete','Check support bars, development/anchorage details and connections at landings and supporting members against approved details.'],
+    ['REINFORCEMENT','Cover and reinforcement supports are secure','Verify specified cover, chairs, spacers and bar restraint; prevent displacement during placement as required by the approved method statement.'],
+    ['EMBEDDED ITEMS & READINESS','Openings and placement access are coordinated','Check sleeves, inserts, embedded items, concrete access, compaction method, approved mix, testing plan and required release.'],
+    ['GEOMETRY','Riser and tread geometry follows coordinated requirements','Compare formed step geometry with the coordinated design dimensions; do not apply assumed universal dimensions.'],
+    ['PRE-POUR READINESS','Stair flight is clean and post-placement preparation is ready','Remove debris and standing water; confirm approved placing sequence, sampling, compaction, curing materials/protection and inspection release per project documents.'],
+  ],
+  'Shear Wall': [
+    ['DRAWINGS & SET-OUT','Wall line, thickness, openings and boundaries match approved drawings','Check grids, wall dimensions, boundary zones, construction joints and openings against the latest coordinated structural drawings.'],
+    ['REINFORCEMENT','Vertical and horizontal reinforcement matches approved details','Check bar size, spacing, face/location, continuity, laps and anchorage against approved reinforcement details.'],
+    ['REINFORCEMENT','Boundary elements and confinement are complete where detailed','Verify boundary-element dimensions, longitudinal bars and confinement reinforcement where shown; do not assume an element not detailed.'],
+    ['OPENINGS & COUPLING','Opening trimming and coupling-beam reinforcement match details','Check opening edge bars, coupling-beam reinforcement and anchorage into wall boundaries against approved drawings.'],
+    ['CONNECTIONS & STARTERS','Wall starters and supporting-member connections are complete','Check starter bars, splice zones and connections to foundations, slabs or intersecting walls against approved details.'],
+    ['FORMWORK & EMBEDMENTS','Formwork, openings and embedded items are coordinated','Check form stability, cleanout access, sleeves, inserts, joints and waterstops where specified; confirm reinforcement remains stable.'],
+    ['REINFORCEMENT','Cover and cage stability meet project requirements','Check specified cover, spacers, ties and stability before form closure and during placement as required by the approved method statement.'],
+    ['PRE-POUR READINESS','Sampling and placement preparations are complete','Confirm approved mix, sampling/testing plan, pour sequence, access, compaction equipment, curing preparation and required release per ITP/method statement.'],
+  ],
+  'Water Tank': [
+    ['DRAWINGS & JOINT LAYOUT','Tank base, wall geometry and joint layout match approved details','Check dimensions, levels, wall/base junctions and construction-joint locations against approved structural and water-retaining details.'],
+    ['REINFORCEMENT','Base reinforcement matches approved top and bottom details','Check each reinforcement layer, bar arrangement, continuity, laps and anchorage against approved drawings.'],
+    ['REINFORCEMENT','Wall reinforcement and base connections are complete','Check wall bars, junction continuity, anchorage and splice locations against approved project details.'],
+    ['WATERSTOPS & JOINTS','Specified waterstops and joint preparation are correct','Check waterstop type, location, continuity, fixing and joint preparation against approved project details and method statement.'],
+    ['OPENINGS & EMBEDMENTS','Inlet, outlet, overflow, drain and sleeves are coordinated','Check locations, dimensions, inserts, puddle flanges and embedded items against coordinated drawings; secure and protect them.'],
+    ['FORMWORK & READINESS','Forms, testing and concrete preparation are ready','Check form stability and cleanliness; confirm approved mix, testing, placement sequence, compaction, curing/protection and release per project documents.'],
+    ['REINFORCEMENT','Cover, supports and cage stability meet project requirements','Check specified cover and secure chairs/spacers; confirm measures to prevent displacement during placement where required by the approved method statement.'],
+    ['WATERTIGHTNESS PROVISIONS','Project water-retaining requirements are identified','Verify the specified concrete, joint, curing and inspection requirements for this project.'],
+  ],
+  'Raft Foundation': [
+    ['SET-OUT & FORMATION','Raft outline, thickness, levels and formation match approved details','Check grid, edges, steps, founding level, formation preparation and specified blinding against approved project documents.'],
+    ['REINFORCEMENT','Bottom reinforcement layers match approved details','Check bottom mats, bar arrangement, spacing, laps and anchorage against approved structural drawings.'],
+    ['REINFORCEMENT','Top reinforcement layers and local strengthening are complete','Check top mats, additional bars, bands and local reinforcement at supports/openings where shown in approved drawings.'],
+    ['STARTERS & PEDESTALS','Column, wall starters and pedestal reinforcement are coordinated','Check locations, bar continuity, anchorage, pedestal dimensions and connection details against approved drawings.'],
+    ['REINFORCEMENT','Cover, chairs and cage stability are adequate for placement','Check project-specified cover, supports and stability; verify placement restraint measures required by the approved method statement.'],
+    ['EMBEDDED ITEMS & JOINTS','Services, embedded items and planned joints are coordinated','Check sleeves, pits, sumps, conduits, waterstops and construction-joint locations against coordinated approved details.'],
+    ['FORMWORK','Edge forms and level controls are secure','Check perimeter forms, steps, block-outs, survey references and access against approved drawings and the method statement.'],
+    ['PRE-POUR READINESS','Pour sequence, sampling and curing preparations are ready','Confirm approved mix, sampling/testing plan, delivery/placing sequence, access, compaction, weather provisions, curing plan and required release.'],
+  ],
+  'RCC Drainage': [
+    ['SET-OUT & INVERT','Drain alignment, dimensions and invert levels match approved drainage drawings','Check line, grade, invert, connections and outfalls against approved drawings and project survey references.'],
+    ['BASE & FORMATION','Base slab and founding preparation meet project requirements','Check formation, specified bedding/blinding, base dimensions and levels against approved drainage details and specifications.'],
+    ['REINFORCEMENT','Base reinforcement matches approved details','Check bar arrangement, spacing, laps, cover and connection bars against approved drawings.'],
+    ['REINFORCEMENT','Sidewall and corner reinforcement is complete','Check wall bars, corner continuity, anchorage and laps against approved details.'],
+    ['TOP SLAB & OPENINGS','Top slab, access openings and embedded items are coordinated','Check top reinforcement, cover, openings, frames, sleeves and lifting/embedded items where detailed.'],
+    ['FORMWORK & JOINTS','Formwork, construction joints and waterstops are ready','Check dimensions, bracing, cleanout, joint location/preparation and specified waterstops against approved project documents.'],
+    ['REINFORCEMENT','Cover and cage stability are maintained','Check specified cover, chairs, spacers and measures to prevent displacement during concrete placement where required by the approved method statement.'],
+    ['PRE-POUR READINESS','Sampling, access and curing preparations are complete','Remove debris and standing water; confirm approved mix, testing plan, access, compaction, sequence, curing and required release.'],
+  ],
+}
+
+function standardReferenceFor() {
+  return 'Project-adopted standards and local jurisdictional requirements.'
+}
+
+function makeCriteriaProjectNeutral(criteria) {
+  return criteria
+    .replace(/,?\s*(?:against|to) (?:the )?(?:latest )?(?:coordinated )?(?:approved )?(?:project )?(?:structural |reinforcement |architectural and structural )?(?:drawings|details|specifications|project documents|coordinated details)(?: and specifications)?/gi, '')
+    .replace(/\s*(?:per|according to)\s+(?:the\s+)?ITP(?:s)?(?:\s+and|\/)\s*(?:the\s+)?method statement/gi, '')
+    .replace(/\s+per project documents/gi, '')
+    .replace(/\s+and the method statement/gi, '')
+    .replace(/\s+and method statement/gi, '')
+    .replace(/\s+where shown in approved drawings/gi, ' where detailed')
+    .replace(/\s+and project survey references/gi, ' against established survey control')
+    .replace(/\s+against approved (?:structural and water-retaining )?details/gi, '')
+    .replace(/\s+against approved drainage details and specifications/gi, '')
+    .replace(/\s+,/g, ',').replace(/\s+\./g, '.').replace(/\s{2,}/g, ' ').trim()
+}
+
+function ProjectComplianceNote({ language, showAllReadings = false }) {
+  const tr = value => translate(value, language)
+  const readingText = value => <JapaneseReadingText language={language} showAll={showAllReadings}>{value}</JapaneseReadingText>
+  return <aside className="project-compliance-note" aria-label={tr('Project compliance')}>
+    <div><strong>{readingText(tr('Inspection criteria'))}</strong><p>{readingText(tr('Check the observable site conditions described in each item.'))}</p></div>
+    <div><strong>{readingText(tr('Project compliance'))}</strong><p>{readingText(tr('Verify project values, materials, tolerances, testing, hold points and required approvals against current approved drawings, specifications, the ITP and method statements.'))}</p></div>
+    <div><strong>{readingText(tr('Applicable standards'))}</strong><p>{readingText(tr('Apply standards adopted by the project or required by the local jurisdiction.'))}</p></div>
+  </aside>
+}
+
 const keyOf = (el, level) => `${el}-${level}`
+function parseTemplateKey(id = '') {
+  const level = LEVELS.find(value => id.endsWith(`-${value}`))
+  if (!level) return [id, 'Standard']
+  return [id.slice(0, -(level.length + 1)), level]
+}
 const inspectionDraftKey = (inspectionInstanceId, templateId) => `inspection:${inspectionInstanceId}:${templateId}`
 const makeInspectionId = () => createId('active-inspection')
 const localDate = () => {
@@ -202,10 +345,13 @@ const localDate = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 function makeItems(el, level = 'Standard') {
-  return (T[el]?.[level] || T.Slab.Standard).map((r, i) => ({
+  const sourceRows = EXPANSION_PROFILES[el]
+    ? EXPANSION_PROFILES[el].slice(0, level === 'Detailed' ? 8 : 6)
+    : (T[el]?.[level] || T.Slab.Standard)
+  return sourceRows.map((r, i) => ({
     ...normalizeItem({
-      id: `${el}-${level}-${i + 1}`, category: r[0], requirement: r[1], criteria: r[2], status: 'Pending',
-      subChecks: (r[3] || []).map((label, index) => ({ id: `${el}-${level}-${i + 1}-check-${index + 1}`, label, checked: false })),
+      id: `${el}-${level}-${i + 1}`, category: r[0], requirement: r[1], criteria: EXPANSION_PROFILES[el] ? makeCriteriaProjectNeutral(r[2]) : r[2], status: 'Pending',
+      subChecks: (r[3] || ['Approved drawing and revision checked', 'Project requirement and physical condition checked', 'Record observations and follow-up where needed']).map((label, index) => ({ id: `${el}-${level}-${i + 1}-check-${index + 1}`, label, checked: false })),
     }),
   }))
 }
@@ -348,7 +494,8 @@ function snapshotInspection(data) {
     inspectionInstanceId: data.inspectionInstanceId,
     savedAt: new Date().toISOString(), project: data.project, element: data.element,
     level: data.level, floorLevel: data.floorLevel || '', location: data.location, drawing: data.drawing, revision: data.revision,
-    inspector: data.inspector, date: data.date, contractor: data.contractor, engineer: data.engineer,
+    projectReference: data.projectReference || '', client: data.client || '', consultant: data.consultant || '', mainContractor: data.mainContractor || '', workPackage: data.workPackage || '',
+    inspector: data.inspector, inspectorDesignation: data.inspectorDesignation || '', reviewer: data.reviewer || '', approver: data.approver || '', date: data.date, contractor: data.contractor, engineer: data.engineer,
     reportDesign: data.reportDesign, selectedTemplateId: data.selectedTemplateId,
     templateName: data.level === 'Custom' ? (data.customTemplates.find(t => t.id === data.selectedTemplateId)?.name || 'Custom template') : `${data.element} ${data.level}`,
     items: normalizeItems(data.items, data.element),
@@ -366,7 +513,7 @@ function initialData() {
     inspectionInstanceId: makeInspectionId(),
     project: '', element: 'Slab', level: 'Standard', floorLevel: '', location: '', drawing: '', revision: '',
     inspectionHistory: [],
-    inspector: '', date: localDate(), contractor: '', engineer: '', reportDesign: 'Professional',
+    inspector: '', inspectorDesignation: '', reviewer: '', approver: '', client: '', consultant: '', mainContractor: '', projectReference: '', workPackage: '', date: localDate(), contractor: '', engineer: '', reportDesign: 'Professional',
     selectedTemplateId: 'Slab-Standard', templates, customTemplates: [], inspectionDrafts: {}, items: templates['Slab-Standard'],
   }
   let raw = null
@@ -400,7 +547,18 @@ function initialData() {
 
 export default function App() {
   const [data, setData] = useState(initialData)
+  const [companyProfile, setCompanyProfile] = useState(COMPANY_PROFILE_EMPTY)
+  const [companyProfileLoaded, setCompanyProfileLoaded] = useState(false)
+  const [companyProfileSaved, setCompanyProfileSaved] = useState(false)
+  const [companyProfileEditing, setCompanyProfileEditing] = useState(true)
+  const [companyProfileMessage, setCompanyProfileMessage] = useState('')
+  const [companyLogoUrl, setCompanyLogoUrl] = useState('')
+  const [dashboardInspectionLevel, setDashboardInspectionLevel] = useState('Standard')
   const [activePage, setActivePage] = useState('dashboard')
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const mobileMoreMenuRef = useRef(null)
+  const mobileMoreToggleRef = useRef(null)
+  const historySearchPreviewRef = useRef(null)
   const [language, setLanguage] = useState(() => {
     const requestedLanguage = new URLSearchParams(window.location.search).get('lang')
     if (requestedLanguage === 'en' || requestedLanguage === 'ja') return requestedLanguage
@@ -419,6 +577,12 @@ export default function App() {
   const [templateSourceElement, setTemplateSourceElement] = useState(() => data.element)
   const [showCriteria, setShowCriteria] = useState(true)
   const [searchText, setSearchText] = useState('')
+  const [globalSearch, setGlobalSearch] = useState('')
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
+  const [historySearchPreview, setHistorySearchPreview] = useState(null)
+  const [activePhotoCaptions, setActivePhotoCaptions] = useState({ mediaKey: '', captions: [] })
+  const [blankTemplatePreview, setBlankTemplatePreview] = useState(null)
+  const [blankTemplatePrint, setBlankTemplatePrint] = useState(null)
   const [statusFilter, setStatusFilter] = useState('All')
   const [selectedItemId, setSelectedItemId] = useState(null)
   const [backupMessage, setBackupMessage] = useState('')
@@ -438,6 +602,66 @@ export default function App() {
   const initialDataRef = useRef(data)
   const { project, element, level, floorLevel, location, drawing, revision, inspector, date, contractor,
     engineer, reportDesign, selectedTemplateId, customTemplates, items } = data
+
+  useEffect(() => {
+    let active = true
+    getCompanyProfile().then(profile => {
+      if (!active) return
+      const loadedProfile = { ...COMPANY_PROFILE_EMPTY, ...(profile || {}) }
+      setCompanyProfile(loadedProfile)
+      setCompanyProfileSaved(Boolean(profile))
+      setCompanyProfileEditing(!profile)
+      setCompanyProfileLoaded(true)
+    }).catch(error => {
+      if (!active) return
+      setCompanyProfileMessage(`Company profile could not be loaded: ${error.message}`)
+      setCompanyProfileLoaded(true)
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!companyProfile.logoBlob) { setCompanyLogoUrl(''); return undefined }
+    const url = URL.createObjectURL(companyProfile.logoBlob)
+    setCompanyLogoUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [companyProfile.logoBlob])
+  const activeMediaIds = useMemo(() => [...new Set(items.flatMap(item => item.mediaIds || []))], [items])
+  const activeMediaKey = JSON.stringify(activeMediaIds)
+
+  useEffect(() => {
+    let cancelled = false
+    const photoRequest = activeMediaIds.length ? getPhotos(activeMediaIds) : Promise.resolve([])
+    photoRequest.then(photos => {
+      if (!cancelled) setActivePhotoCaptions({ mediaKey: activeMediaKey, captions: photos.map(photo => photo.caption).filter(Boolean) })
+    }).catch(() => {
+      if (!cancelled) setActivePhotoCaptions({ mediaKey: activeMediaKey, captions: [] })
+    })
+    return () => { cancelled = true }
+  }, [activeMediaIds, activeMediaKey])
+
+  useEffect(() => {
+    if (!moreMenuOpen) return undefined
+    const closeOnEscape = event => {
+      if (event.key === 'Escape') {
+        setMoreMenuOpen(false)
+        mobileMoreToggleRef.current?.focus()
+      }
+    }
+    const closeOnOutsidePointer = event => {
+      if (!mobileMoreMenuRef.current?.contains(event.target) && !mobileMoreToggleRef.current?.contains(event.target)) setMoreMenuOpen(false)
+    }
+    document.addEventListener('keydown', closeOnEscape)
+    document.addEventListener('pointerdown', closeOnOutsidePointer)
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape)
+      document.removeEventListener('pointerdown', closeOnOutsidePointer)
+    }
+  }, [moreMenuOpen])
+
+  useEffect(() => {
+    if (historySearchPreview) historySearchPreviewRef.current?.focus()
+  }, [historySearchPreview])
 
   const openProjectInformation = () => {
     setShowProjectDetails(true)
@@ -500,6 +724,7 @@ export default function App() {
       setPrintReady(false)
       setPrintSnapshot(null)
       setReportPhotos({})
+      setBlankTemplatePrint(null)
       setPrintStatus(message)
       printWarningRef.current = ''
       reportPhotoUrls.current.forEach(revokePhotoUrl)
@@ -696,6 +921,49 @@ export default function App() {
     return { ...s, inspectionDrafts: { ...(s.inspectionDrafts || {}), [draftKey]: s.items } }
   }
   function field(name, value) { setData(s => ({ ...s, [name]: value })) }
+  async function handleCompanyLogo(file) {
+    if (!file) return
+    const supportedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+    if (!supportedTypes.has(file.type)) { setCompanyProfileMessage('Choose a JPEG, PNG or WebP logo.'); return }
+    if (file.size <= 0 || file.size > 5 * 1024 * 1024) { setCompanyProfileMessage('The company logo must be smaller than 5 MB.'); return }
+    try {
+      let blob = file
+      if (typeof createImageBitmap === 'function') {
+        const bitmap = await createImageBitmap(file)
+        try {
+          const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height))
+          const canvas = document.createElement('canvas')
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+          const context = canvas.getContext('2d')
+          if (!context) throw new Error('The browser could not prepare this image.')
+          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+          blob = await new Promise((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('The browser could not encode this logo.')), file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.88))
+        } finally { bitmap.close?.() }
+      }
+      setCompanyProfile(profile => ({ ...profile, logoBlob: blob }))
+      setCompanyProfileMessage('Logo ready. Save company information to keep it on this device.')
+    } catch (error) { setCompanyProfileMessage(`Logo could not be prepared: ${error.message}`) }
+  }
+  async function saveCompanyInformation() {
+    const profile = Object.fromEntries(Object.entries(companyProfile).map(([key, value]) => [key, key === 'logoBlob' ? value : String(value || '').trim()]))
+    try {
+      await saveCompanyProfile(profile)
+      setCompanyProfile(profile)
+      setCompanyProfileSaved(true)
+      setCompanyProfileEditing(false)
+      setCompanyProfileMessage('Company information saved on this device.')
+    } catch (error) { setCompanyProfileMessage(`Company information could not be saved: ${error.message}`) }
+  }
+  async function cancelCompanyInformationEdit() {
+    try {
+      const savedProfile = await getCompanyProfile()
+      setCompanyProfile({ ...COMPANY_PROFILE_EMPTY, ...(savedProfile || {}) })
+      setCompanyProfileSaved(Boolean(savedProfile))
+      setCompanyProfileEditing(!savedProfile)
+      setCompanyProfileMessage('')
+    } catch (error) { setCompanyProfileMessage(`Saved company information could not be restored: ${error.message}`) }
+  }
   function reorderItems(sourceId, targetId) {
     if (!sourceId || !targetId || sourceId === targetId) return
     setData(s => {
@@ -732,7 +1000,7 @@ export default function App() {
         items: existingDraft || saved.inspectionDrafts?.[id] || custom.items,
         inspectionDrafts: { ...(saved.inspectionDrafts || {}), [draftKey]: existingDraft || saved.inspectionDrafts?.[id] || custom.items },
       }
-      const [el, lev] = id.split('-')
+      const [el, lev] = parseTemplateKey(id)
       const items = existingDraft || makeItems(el, lev)
       return { ...saved, element: el, level: lev, selectedTemplateId: id,
         inspectionDrafts: { ...(saved.inspectionDrafts || {}), [draftKey]: items }, items }
@@ -914,7 +1182,7 @@ export default function App() {
   }
   function startInspectionFrom(templateId = data.selectedTemplateId) {
     const selectedCustom = data.customTemplates.find(template => template.id === templateId)
-    const [templateElement, templateLevel] = selectedCustom ? [selectedCustom.element, 'Custom'] : (templateId || '').split('-')
+    const [templateElement, templateLevel] = selectedCustom ? [selectedCustom.element, 'Custom'] : parseTemplateKey(templateId || '')
     if (!ELEMENTS.includes(templateElement) || !['Standard', 'Detailed', 'Custom'].includes(templateLevel)) return
     if (inspectionHasData(data) && !window.confirm(tr('Start a new inspection? The current inspection will be preserved in History. Project details will be retained, the selected checklist will be fresh, the date will be set to today, and statuses, Quick Checks, notes, actions and photos will be reset.'))) return
     setSearchText('')
@@ -962,8 +1230,10 @@ export default function App() {
       if (safeLevel === 'Custom') drafts[selectedTemplateId] = restored.items
       return { ...s, project: record.project || '', element: safeElement, level: safeLevel,
         floorLevel: record.floorLevel || '', location: record.location || '', drawing: record.drawing || '', revision: record.revision || '',
+        projectReference: record.projectReference || '', client: record.client || '', consultant: record.consultant || '', mainContractor: record.mainContractor || '', workPackage: record.workPackage || '',
         inspector: record.inspector || '', date: record.date || localDate(), contractor: record.contractor || '',
-        engineer: record.engineer || '', reportDesign: DESIGNS.includes(record.reportDesign) ? record.reportDesign : 'Professional',
+        engineer: record.engineer || '', inspectorDesignation: record.inspectorDesignation || '', reviewer: record.reviewer || '', approver: record.approver || '',
+        reportDesign: DESIGNS.includes(record.reportDesign) ? record.reportDesign : 'Professional',
         inspectionInstanceId: restored.inspectionInstanceId,
         selectedTemplateId, customTemplates: customTemplatesNext, inspectionDrafts: drafts,
         items: restored.items }
@@ -1046,13 +1316,13 @@ export default function App() {
         printWarningRef.current = `${failedPhotos} ${failedPhotos === 1 ? 'photo could not' : 'photos could not'} be loaded; unavailable evidence will be labelled in the report.`
         setPrintStatus(printWarningRef.current)
       }
-      setPrintSnapshot(snapshot)
+      setPrintSnapshot({ ...snapshot, companyProfile: companyProfileLoaded ? companyProfile : COMPANY_PROFILE_EMPTY, reportReference: snapshot.inspectionInstanceId || snapshot.id || '' })
       setReportPhotos(mapped)
       setPrintReady(true)
     } catch (error) {
       setBackupMessage(`Some evidence could not be prepared for printing: ${error.message}`)
       printWarningRef.current = `Some photos could not be prepared: ${error.message}`
-      setPrintSnapshot(snapshot)
+      setPrintSnapshot({ ...snapshot, companyProfile: companyProfileLoaded ? companyProfile : COMPANY_PROFILE_EMPTY, reportReference: snapshot.inspectionInstanceId || snapshot.id || '' })
       setReportPhotos({})
       setPrintReady(true)
     }
@@ -1066,6 +1336,13 @@ export default function App() {
     pending: reportItems.filter(item => item.status === 'Pending').length,
     na: reportItems.filter(item => item.status === 'N/A').length,
   }
+  const reportOverallStatus = reportCounts.failed
+    ? tr('Action required')
+    : reportCounts.pending
+      ? tr('Pending review')
+      : reportItems.length && reportCounts.ok + reportCounts.na === reportItems.length
+        ? tr('All items recorded — this is not an approval')
+        : tr('Review required')
   const reportProgress = reportItems.length
     ? Math.round((reportCounts.ok + reportCounts.failed + reportCounts.na) / reportItems.length * 100)
     : 0
@@ -1100,6 +1377,82 @@ export default function App() {
   const reportDateText = reportData.date ? new Date(`${reportData.date}T00:00:00`).toLocaleDateString(language === 'ja' ? 'ja-JP-u-ca-gregory' : 'en-GB', {
     day: '2-digit', month: 'short', year: 'numeric',
   }) : tr('Not specified')
+  const reportProjectFields = [
+    [tr('Project name'), reportData.project], [tr('Project reference number'), reportData.projectReference],
+    [tr('Project location / address'), reportData.location], [tr('Client / Owner'), reportData.client],
+    [tr('Consultant'), reportData.consultant], [tr('Main Contractor / Subcontractor'), reportData.mainContractor],
+    [tr('Structural element'), tr(reportElement)], [tr('Floor / Level'), reportData.floorLevel],
+    [tr('Work Package / Level / Grid'), reportData.workPackage], [tr('Drawing number'), reportData.drawing],
+    [tr('Drawing revision'), reportData.revision], [tr('Inspection date'), reportDateText],
+    [tr('Inspection reference'), reportData.reportReference], [tr('Checklist template'), reportTemplateName],
+    [tr('Report design'), tr(reportLayout)], [tr('Inspector'), reportData.inspector],
+    [tr('Inspector designation'), reportData.inspectorDesignation], [tr('Contractor representative'), reportData.contractor],
+    [tr('Engineer'), reportData.engineer],
+  ].filter(([, value]) => String(value || '').trim())
+  const reportProjectRows = Array.from({ length: Math.ceil(reportProjectFields.length / 2) }, (_, index) => reportProjectFields.slice(index * 2, index * 2 + 2))
+  const normalizeSearchText = value => String(value || '').normalize('NFKC').toLocaleLowerCase(language === 'ja' ? 'ja' : 'en')
+  const searchQuery = normalizeSearchText(globalSearch.trim())
+  const searchValues = values => values.flatMap(value => {
+    if (value === null || value === undefined || value === '') return []
+    const raw = String(value)
+    const localized = tr(raw)
+    return localized === raw ? [raw] : [raw, localized]
+  })
+  const searchMatches = values => searchQuery && normalizeSearchText(searchValues(values).join(' ')).includes(searchQuery)
+  const itemSearchValues = list => (list || []).flatMap(item => [
+    item.category, item.requirement, item.criteria, item.status, item.remarks,
+    item.notes?.observations, item.notes?.comments, item.correctiveAction,
+    ...(item.actions || []).flatMap(action => [action.description, action.responsiblePerson, action.status, action.dueDate]),
+    ...(item.subChecks || []).map(check => check.label),
+  ])
+  const photoSearchValues = photos => Object.values(photos || {}).map(photo => photo?.caption)
+  const activeTemplateSearchName = level === 'Custom'
+    ? customTemplates.find(template => template.id === selectedTemplateId)?.name || 'Custom template'
+    : `${element} ${level}`
+  const searchResultGroups = searchQuery ? [
+    searchMatches([project, element, level, floorLevel, location, drawing, revision, inspector, contractor, engineer, activeTemplateSearchName, ...itemSearchValues(items), ...(activePhotoCaptions.mediaKey === activeMediaKey ? activePhotoCaptions.captions : [])])
+      ? [{ type: 'active', title: project || tr('Current inspection'), detail: `${tr(element)} · ${tr(level)} · ${items.length} ${tr('items')}` }] : [],
+    data.inspectionHistory.filter(record => searchMatches([record.project, record.element, record.level, record.floorLevel, record.location, record.drawing, record.revision, record.inspector, record.contractor, record.engineer, record.templateName, ...itemSearchValues(record.items), ...photoSearchValues(record.photos)])).map(record => ({ type: 'history', record, title: record.project || tr('Untitled project'), detail: `${tr(record.element || 'Slab')} · ${record.templateName || tr('Custom template')} · ${record.date || tr('Not specified')}` })),
+    customTemplates.filter(template => searchMatches([template.name, template.element, ...itemSearchValues(template.items)])).map(template => ({ type: 'template', record: template, title: template.name, detail: `${tr(template.element)} · ${template.items.length} ${tr('items')}` })),
+    SAMPLE_INSPECTIONS.filter(sample => searchMatches([sample.name, sample.element, sample.level, sample.description, ...itemSearchValues(sample.items), ...photoSearchValues(sample.photos)])).map(sample => ({ type: 'sample', record: sample, title: sample.name, detail: `${tr(sample.element)} · ${sample.items.length} ${tr('items')} · ${tr('Sample')}` })),
+  ] : []
+  const searchResults = []
+  for (let index = 0; index < 8 && searchResultGroups.some(group => group[index]); index += 1) {
+    for (const group of searchResultGroups) {
+      if (group[index]) searchResults.push(group[index])
+      if (searchResults.length === 8) break
+    }
+  }
+  const filteredHistory = data.inspectionHistory.filter(record => !searchQuery || searchMatches([record.project, record.element, record.level, record.floorLevel, record.location, record.drawing, record.revision, record.inspector, record.contractor, record.engineer, record.templateName, ...itemSearchValues(record.items), ...photoSearchValues(record.photos)]))
+  const filteredCustomTemplates = customTemplates.filter(template => !searchQuery || searchMatches([template.name, template.element, ...itemSearchValues(template.items)]))
+  const filteredSamples = SAMPLE_INSPECTIONS.filter(sample => !searchQuery || searchMatches([sample.name, sample.element, sample.level, sample.description, ...itemSearchValues(sample.items), ...photoSearchValues(sample.photos)]))
+
+  function openSearchResult(result) {
+    setGlobalSearchOpen(false)
+    setMoreMenuOpen(false)
+    if (result.type === 'active') { setActivePage('workspace'); return }
+    if (result.type === 'history') { setHistorySearchPreview(result.record); setActivePage('inspections'); return }
+    if (result.type === 'template') {
+      chooseTemplate(result.record.id)
+      setShowProjectDetails(true)
+      setActivePage('workspace')
+      return
+    }
+    setActivePage('templates')
+    if (result.type === 'sample') setSampleViewingId(result.record.id)
+  }
+
+  function prepareBlankTemplatePrint(template) {
+    if (printRequestRef.current) return
+    printRequestRef.current = true
+    setPrintBusy(true)
+    setPrintStatus('Preparing Print Preview…')
+    setBlankTemplatePrint({ element: template.element, level: template.level, items: makeItems(template.element, template.level) })
+    setPrintSnapshot(null)
+    setReportPhotos({})
+    setPrintReady(true)
+    setBlankTemplatePreview(null)
+  }
 
   return <>
     <div className="screen-only">
@@ -1107,7 +1460,7 @@ export default function App() {
         <header className="topbar">
           <div className="brand"><div className="brand-icon" role="img" aria-label="ConcreteCheck structural concrete block with verification checkmark"><svg viewBox="0 0 48 48" focusable="false" aria-hidden="true"><path className="logo-structure" d="M6 12 24 5l18 7v23l-18 8-18-8V12Z" /><path className="logo-face" d="m6 12 18 8 18-8M24 20v23" /><path className="logo-check" d="m15 26 6 6 13-14" /></svg></div><div className="brand-copy"><strong>ConcreteCheck</strong><span>Concrete Pre-Pour Inspection Management</span></div></div>
           <div className="topbar-actions">
-            <button className="primary-button" onClick={() => printReport()} disabled={printBusy}>{tr(printBusy ? 'Preparing report…' : 'Export report')}</button>
+            <button className="primary-button header-export-button" onClick={() => printReport()} disabled={printBusy}>{tr(printBusy ? 'Preparing report…' : 'Export report')}</button>
             <div className="topbar-preferences">
               <label className="language-picker"><select aria-label={tr('Language')} value={language} onChange={event => setLanguage(event.target.value)}><option value="en">English</option><option value="ja">日本語</option></select></label>
               {language === 'ja' && <button type="button" className="reading-toggle" aria-label={tr(showAllKanjiReadings ? 'Hide Kanji readings' : 'Show Kanji readings')} title={tr(showAllKanjiReadings ? 'Hide Kanji readings' : 'Show Kanji readings')} aria-pressed={showAllKanjiReadings} onClick={() => setShowAllKanjiReadings(value => !value)}>{tr(showAllKanjiReadings ? 'Hide Kanji readings' : 'Show Kanji readings')}</button>}
@@ -1116,13 +1469,34 @@ export default function App() {
             {printStatus && <span className="print-status-indicator" role="status">{translateMessage(printStatus, language)}</span>}
           </div>
         </header>
-        <nav className="app-primary-nav" aria-label={tr('Main navigation')}>
+        {!isMobileLayout && <nav className="app-primary-nav" aria-label={tr('Main navigation')}>
           {[
             ['dashboard', 'Dashboard'], ['workspace', 'Current Inspection'], ['inspections', 'My Inspections'],
             ['templates', 'My Templates'], ['help', 'Help / How to Use'], ['settings', 'Settings'],
           ].map(([page, label]) => <button type="button" key={page} className={activePage === page ? 'is-active' : ''} aria-current={activePage === page ? 'page' : undefined} onClick={() => { setActivePage(page); setSelectedItemId(null) }}>{tr(label)}</button>)}
-        </nav>
-        <main className="main-content">
+        </nav>}
+        {isMobileLayout && <>
+          {moreMenuOpen && <div className="mobile-more-menu" id="mobile-more-menu" ref={mobileMoreMenuRef} role="group" aria-label={tr('More destinations')}>
+            {['templates', 'help', 'settings'].map((page, index) => {
+              const labels = ['My Templates', 'Help / How to Use', 'Settings']
+              const icons = ['▦', '?', '⚙']
+              return <button type="button" key={page} className={activePage === page ? 'is-active' : ''} onClick={() => { setActivePage(page); setSelectedItemId(null); setMoreMenuOpen(false) }}><span aria-hidden="true">{icons[index]}</span>{tr(labels[index])}</button>
+            })}
+          </div>}
+          <nav className="mobile-bottom-nav" aria-label={tr('Main navigation')}>
+            {[
+              ['dashboard', 'Dashboard', 'dashboard'], ['workspace', 'Current Inspection', 'workspace'], ['inspections', 'My Inspections', 'inspections'],
+            ].map(([page, label, icon]) => <button type="button" key={page} className={activePage === page ? 'is-active' : ''} aria-current={activePage === page ? 'page' : undefined} onClick={() => { setActivePage(page); setSelectedItemId(null); setMoreMenuOpen(false) }}><NavigationIcon name={icon} /><span>{tr(label)}</span></button>)}
+            <button type="button" ref={mobileMoreToggleRef} className={['templates', 'help', 'settings'].includes(activePage) || moreMenuOpen ? 'is-active' : ''} aria-expanded={moreMenuOpen} aria-controls={moreMenuOpen ? 'mobile-more-menu' : undefined} onClick={() => setMoreMenuOpen(value => !value)}><NavigationIcon name="more" /><span>{tr('More')}</span></button>
+          </nav>
+        </>}
+        <main className={`main-content${activePage === 'dashboard' ? ' dashboard-main' : ''}`}>
+          {activePage !== 'dashboard' && <section className="global-search" aria-label={tr('Search inspections and templates')}>
+            <label className="global-search-field"><span aria-hidden="true">⌕</span><input type="search" value={globalSearch} onFocus={() => setGlobalSearchOpen(true)} onChange={event => { setGlobalSearch(event.target.value); setGlobalSearchOpen(true) }} placeholder={tr('Search inspections and templates')} aria-label={tr('Search inspections and templates')} />{globalSearch && <button type="button" aria-label={tr('Clear search')} onClick={() => { setGlobalSearch(''); setGlobalSearchOpen(false) }}>×</button>}</label>
+            {globalSearchOpen && searchQuery && <div className="global-search-results" role="region" aria-label={tr('Search results')}>
+              {searchResults.length ? searchResults.map((result, index) => <button type="button" className="global-search-result" key={`${result.type}-${result.record?.id || index}`} onClick={() => openSearchResult(result)}><span className="global-search-result-type">{tr(result.type === 'active' ? 'Current inspection' : result.type === 'history' ? 'Archived inspection' : result.type === 'template' ? 'Custom template' : 'Sample template')}</span><strong>{result.title}</strong><small>{result.detail}</small></button>) : <p className="global-search-empty">{tr('No matching inspections or templates.')}</p>}
+            </div>}
+          </section>}
           {activePage === 'workspace' && <>
           <section className="current-project-summary" aria-labelledby="current-project-heading">
             <div className="project-summary-copy"><span className="summary-kicker">{readingText(tr(activePage === 'dashboard' ? 'CURRENT PROJECT' : 'CURRENT INSPECTION'))}</span><h1 id="current-project-heading">{project.trim() || readingText(tr('Project details not entered'))}</h1><p>{project.trim() ? readingText(`${tr(element)} ${tr('inspection')} · ${dateText}`) : readingText(tr('Add project details before recording this inspection.'))}</p></div>
@@ -1140,19 +1514,29 @@ export default function App() {
 
           {activePage === 'dashboard' && <>
           <section className="dashboard-intro" aria-labelledby="dashboard-seo-heading">
-            <h1 id="dashboard-seo-heading">Concrete Pre-Pour Inspection Checklist</h1>
-            <p>ConcreteCheck helps construction teams carry out and record concrete pre-pour inspections.</p>
+            <h1 id="dashboard-seo-heading">{readingText(tr('Inspection Checklists'))}</h1>
           </section>
-          <section className="dashboard-section" aria-labelledby="start-inspection-heading">
-            <div className="dashboard-section-heading"><div><span className="summary-kicker">{readingText(tr('START A FIELD INSPECTION'))}</span><h2 id="start-inspection-heading">{readingText(tr('Start New Inspection'))}</h2><p>{readingText(tr('Choose the structural element to open its matching checklist.'))}</p></div></div>
-            <div className="inspection-category-grid">{ELEMENTS.map(category => <article className="inspection-category-card" key={category}>
-              <div className="category-card-icon"><StructuralIcon element={category} /></div><div className="category-card-copy"><h3>{readingText(tr(category))}</h3><p>{readingText(tr(`${category} category description`))}</p><span>{makeItems(category, 'Standard').length} {readingText(tr('standard checklist items'))}</span></div>
-              <button type="button" className="primary-button" onClick={() => startInspectionFrom(keyOf(category, 'Standard'))}>{tr('Start Inspection')} <span aria-hidden="true">→</span></button>
-            </article>)}</div>
+          <section className="dashboard-profile-section" aria-label={tr('Inspection Checklists')}>
+            <div className="dashboard-profile-toolbar"><div className="dashboard-level-picker" role="group" aria-label={tr('Checklist level')}>{LEVELS.map(option => { const count = makeItems('Slab', option).length; const label = `${option} — ${count} Items`; return <button type="button" key={option} aria-pressed={dashboardInspectionLevel === option} aria-label={tr(label)} className={dashboardInspectionLevel === option ? 'is-selected' : ''} onClick={() => setDashboardInspectionLevel(option)}>{readingText(tr(label))}</button> })}</div></div>
+            <section className="dashboard-profile-group" aria-labelledby="structural-elements-heading">
+              <h2 className="profile-group-heading" id="structural-elements-heading">{readingText(tr('Structural Elements'))}</h2>
+              <div className="inspection-category-grid dashboard-profile-grid">
+                {CORE_ELEMENTS.map(category => <button type="button" className="inspection-category-card dashboard-profile-card" key={category} aria-label={`${tr(category)}, ${tr(dashboardInspectionLevel)}, ${tr('Open Checklist')}`} onClick={() => startInspectionFrom(keyOf(category, dashboardInspectionLevel))}>
+                  <span className="category-card-icon"><DashboardStructureIcon element={category} /></span><span className="category-card-copy"><strong>{tr(category)}</strong></span><span className="profile-open-indicator" aria-hidden="true">›</span>
+                </button>)}
+              </div>
+            </section>
+            <section className="dashboard-profile-group" aria-labelledby="other-structures-heading">
+              <h2 className="profile-group-heading" id="other-structures-heading">{readingText(tr('Other Structures'))}</h2>
+              <div className="inspection-category-grid dashboard-profile-grid">
+                {['Retaining Wall', 'Staircase', ...OTHER_STRUCTURE_ELEMENTS].map(category => <button type="button" className="inspection-category-card dashboard-profile-card" key={category} aria-label={`${tr(category)}, ${tr(dashboardInspectionLevel)}, ${tr('Open Checklist')}`} onClick={() => startInspectionFrom(keyOf(category, dashboardInspectionLevel))}>
+                  <span className="category-card-icon"><DashboardStructureIcon element={category} /></span><span className="category-card-copy"><strong>{tr(category)}</strong></span><span className="profile-open-indicator" aria-hidden="true">›</span>
+                </button>)}
+              </div>
+            </section>
           </section>
-          <section className="dashboard-section future-categories-section" aria-labelledby="future-categories-heading">
-            <div className="dashboard-section-heading"><div><h2 id="future-categories-heading">{readingText(tr('More Inspection Categories'))}</h2><p>{readingText(tr('Additional inspection types are planned for a later release.'))}</p></div></div>
-            <div className="future-category-grid">{[['Bridge', 'BR'], ['Retaining Wall', 'RW'], ['Staircase', 'ST'], ['Other Structures', 'OS']].map(([name, mark]) => <button type="button" className="future-category-card" key={name} disabled aria-disabled="true"><span className="future-category-mark">{mark}</span><strong>{readingText(tr(name))}</strong><span className="coming-soon-badge">{readingText(tr('Coming Soon'))}</span></button>)}</div>
+          <section className="dashboard-section future-categories-section" aria-label={tr('Planned inspection category')}>
+            <h2>{readingText(tr('Future Profiles'))}</h2><button type="button" className="future-category-card" disabled aria-disabled="true"><span className="future-category-mark" aria-hidden="true">BR</span><span className="future-category-name"><strong>{readingText(tr('Bridge Inspection'))}</strong><span className="coming-soon-badge">{readingText(tr('Coming Soon'))}</span></span></button>
           </section>
           </>}
 
@@ -1162,6 +1546,11 @@ export default function App() {
               <div className="section-heading"><div><h2>{readingText(tr('Project information'))}</h2><p>{project.trim() ? `${tr(element)} · ${location.trim() || tr('Location not specified')} · ${dateText}` : tr('Project details are missing. Enter them before recording the inspection.')}</p></div><button className="section-toggle" type="button" aria-expanded={showProjectDetails} aria-controls="project-information-fields" onClick={() => setShowProjectDetails(value => !value)}>{showProjectDetails ? tr('Hide details') : project.trim() ? tr('Edit details') : tr('Enter project details')}</button></div>
               <div className="form-grid" id="project-information-fields" hidden={!showProjectDetails}>
                 <label>{readingText(tr('Project name'))}<input value={project} onChange={e => field('project', e.target.value)} placeholder={tr('e.g. Residential Apartment Building')} /></label>
+                <label>{readingText(tr('Project reference number'))}<input value={data.projectReference || ''} onChange={e => field('projectReference', e.target.value)} /></label>
+                <label>{readingText(tr('Client / Owner'))}<input value={data.client || ''} onChange={e => field('client', e.target.value)} /></label>
+                <label>{readingText(tr('Consultant'))}<input value={data.consultant || ''} onChange={e => field('consultant', e.target.value)} /></label>
+                <label>{readingText(tr('Main Contractor / Subcontractor'))}<input value={data.mainContractor || ''} onChange={e => field('mainContractor', e.target.value)} /></label>
+                <label>{readingText(tr('Work Package / Level / Grid'))}<input value={data.workPackage || ''} onChange={e => field('workPackage', e.target.value)} /></label>
                 <label>{readingText(tr('Structural element'))}<select value={element} onChange={e => chooseTemplate(keyOf(e.target.value, 'Standard'))}>{ELEMENTS.map(x => <option key={x} value={x}>{tr(x)}</option>)}</select></label>
                 <label>{readingText(tr('Floor / Level'))}<input list="floor-level-options" value={FLOOR_LEVEL_PRESETS.includes(floorLevel) ? tr(floorLevel) : floorLevel} onChange={e => { const selectedPreset = FLOOR_LEVEL_PRESETS.find(option => tr(option) === e.target.value); field('floorLevel', selectedPreset || e.target.value) }} placeholder={tr('Choose a floor or enter a custom value')} /><datalist id="floor-level-options">{FLOOR_LEVEL_PRESETS.map(option => <option key={option} value={tr(option)} />)}</datalist></label>
                 <label>{readingText(tr('Location / Grid'))}<input value={location} onChange={e => field('location', e.target.value)} placeholder={tr('e.g. Grid A1 to A4')} /></label>
@@ -1169,20 +1558,48 @@ export default function App() {
                 <label>{readingText(tr('Drawing number'))}<input value={drawing} onChange={e => field('drawing', e.target.value)} placeholder={tr('e.g. STR-SLAB-003')} /></label>
                 <label>{readingText(tr('Drawing revision'))}<input value={revision} onChange={e => field('revision', e.target.value)} placeholder={tr('e.g. Rev. 02')} /></label>
                 <label>{readingText(tr('Inspector'))}<input value={inspector} onChange={e => field('inspector', e.target.value)} placeholder={tr('Inspector name')} /></label>
+                <label>{readingText(tr('Inspector designation'))}<input value={data.inspectorDesignation || ''} onChange={e => field('inspectorDesignation', e.target.value)} /></label>
+                <label>{readingText(tr('Reviewed By'))}<input value={data.reviewer || ''} onChange={e => field('reviewer', e.target.value)} /></label>
+                <label>{readingText(tr('Approved By'))}<input value={data.approver || ''} onChange={e => field('approver', e.target.value)} /></label>
                 <label>{readingText(tr('Contractor representative'))}<input value={contractor} onChange={e => field('contractor', e.target.value)} placeholder={tr('Name')} /></label>
                 <label>{readingText(tr('Engineer'))}<input value={engineer} onChange={e => field('engineer', e.target.value)} placeholder={tr('Name')} /></label>
               </div>
             </section>}
-            {activePage === 'settings' && <section className="panel report-settings-panel"><div className="section-heading"><div><h2>{readingText(tr('Report Preferences'))}</h2><p>{readingText(tr('Choose the existing report presentation for future print previews.'))}</p></div></div><label className="settings-select-label">{readingText(tr('PDF report design'))}<select value={reportDesign} onChange={e => field('reportDesign', e.target.value)}>{DESIGNS.map(value => <option key={value} value={value}>{tr(value)}</option>)}</select></label><div className="settings-project-info-link"><strong>{readingText(tr('Project information'))}</strong><button type="button" className="secondary-button" onClick={openProjectInformation}>{tr('Enter project details')}</button></div></section>}
+            {activePage === 'settings' && <>
+              <section className="panel company-information-panel" aria-labelledby="company-information-heading">
+                <div className="section-heading"><div><h2 id="company-information-heading">{readingText(tr('Company Information'))}</h2><p>{readingText(tr('Optional company details are stored on this device and reused in future reports.'))}</p></div>{!companyProfileEditing && <button type="button" className="secondary-button" onClick={() => { setCompanyProfileEditing(true); setCompanyProfileMessage('') }}>{tr('Edit Company Information')}</button>}</div>
+                {companyProfileEditing ? <>
+                  <div className="form-grid company-information-form">
+                    <label>{readingText(tr('Company Name'))}<input value={companyProfile.name} onChange={event => setCompanyProfile(profile => ({ ...profile, name: event.target.value }))} autoComplete="organization" /></label>
+                    <label>{readingText(tr('Company Address'))}<textarea value={companyProfile.address} onChange={event => setCompanyProfile(profile => ({ ...profile, address: event.target.value }))} rows="2" autoComplete="street-address" /></label>
+                    <label>{readingText(tr('Phone Number'))}<input type="tel" value={companyProfile.phone} onChange={event => setCompanyProfile(profile => ({ ...profile, phone: event.target.value }))} autoComplete="tel" /></label>
+                    <label>{readingText(tr('Email Address'))}<input type="email" value={companyProfile.email} onChange={event => setCompanyProfile(profile => ({ ...profile, email: event.target.value }))} autoComplete="email" /></label>
+                    <label>{readingText(tr('Website'))}<input type="url" value={companyProfile.website} onChange={event => setCompanyProfile(profile => ({ ...profile, website: event.target.value }))} placeholder="https://" /></label>
+                    <label>{readingText(tr('Company Registration / Reference Number'))}<input value={companyProfile.registrationNumber} onChange={event => setCompanyProfile(profile => ({ ...profile, registrationNumber: event.target.value }))} /></label>
+                  </div>
+                  <div className="company-logo-controls"><label className="secondary-button company-logo-upload">{companyProfile.logoBlob ? tr('Replace Company Logo') : tr('Upload Company Logo')}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { const file = event.target.files?.[0]; handleCompanyLogo(file); event.target.value = '' }} /></label>{companyProfile.logoBlob && <button type="button" className="danger-button" onClick={() => { setCompanyProfile(profile => ({ ...profile, logoBlob: null })); setCompanyProfileMessage('Logo removed from the draft. Save company information to apply the change.') }}>{tr('Remove Company Logo')}</button>}{companyLogoUrl && <img src={companyLogoUrl} alt={tr('Company logo preview')} />}</div>
+                  <div className="company-information-actions"><button type="button" className="primary-button" onClick={saveCompanyInformation} disabled={!companyProfileLoaded}>{tr('Save Company Information')}</button>{companyProfileSaved && <button type="button" className="secondary-button" onClick={cancelCompanyInformationEdit}>{tr('Cancel changes')}</button>}</div>
+                </> : <div className="company-profile-summary">{companyLogoUrl && <img src={companyLogoUrl} alt={tr('Company logo')} />}<dl>{[[tr('Company Name'), companyProfile.name], [tr('Company Address'), companyProfile.address], [tr('Phone Number'), companyProfile.phone], [tr('Email Address'), companyProfile.email], [tr('Website'), companyProfile.website], [tr('Company Registration / Reference Number'), companyProfile.registrationNumber]].filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>{!Object.values(companyProfile).some(value => typeof value === 'string' && value.trim()) && <p>{readingText(tr('No company information saved. These details are optional.'))}</p>}</div>}
+                {companyProfileMessage && <p className="company-profile-message" role="status">{companyProfileMessage}</p>}
+              </section>
+              <section className="panel report-settings-panel"><div className="section-heading"><div><h2>{readingText(tr('Report Preferences'))}</h2><p>{readingText(tr('Choose the existing report presentation for future print previews.'))}</p></div></div><label className="settings-select-label">{readingText(tr('PDF report design'))}<select value={reportDesign} onChange={e => field('reportDesign', e.target.value)}>{DESIGNS.map(value => <option key={value} value={value}>{tr(value)}</option>)}</select></label><div className="settings-project-info-link"><strong>{readingText(tr('Project information'))}</strong><button type="button" className="secondary-button" onClick={openProjectInformation}>{tr('Enter project details')}</button></div></section>
+            </>}
             {activePage === 'workspace' && level === 'Custom' && customTemplates.some(template => template.id === selectedTemplateId) && <section className="panel workspace-template-tools"><div><h2>{readingText(tr('Custom template'))}: {activeTemplateName}</h2><p>{readingText(tr('Checklist edits can be saved back to this reusable template.'))}</p></div><div className="custom-template-actions"><button type="button" className="secondary-button" onClick={updateCustomTemplate}>{tr('Update custom template')}</button><button type="button" className="danger-button" onClick={deleteTemplate}>{tr('Delete custom template')}</button></div></section>}
             {activePage === 'templates' && <>
+              <section className="panel blank-template-library" aria-labelledby="blank-template-heading">
+                <div className="section-heading"><div><span className="summary-kicker">{readingText(tr('PRINTABLE FIELD FORMS'))}</span><h2 id="blank-template-heading">{readingText(tr('Blank printable checklists'))}</h2><p>{readingText(tr('Preview or print a blank A4 checklist using the existing inspection items and acceptance criteria.'))}</p></div></div>
+                <div className="blank-template-grid">{ELEMENTS.flatMap(templateElement => LEVELS.map(templateLevel => <article className="blank-template-card" key={`${templateElement}-${templateLevel}`}>
+                  <div><span className="blank-template-element-icon"><StructuralIcon element={templateElement} /></span><h3>{readingText(tr(templateElement))} <span>· {readingText(tr(templateLevel))}</span></h3><p>{makeItems(templateElement, templateLevel).length} {readingText(tr('checklist items'))}</p></div>
+                  <div className="blank-template-actions"><button type="button" className="secondary-button" onClick={() => setBlankTemplatePreview({ element: templateElement, level: templateLevel, items: makeItems(templateElement, templateLevel) })}>{tr('Preview')}</button><button type="button" className="primary-button" onClick={() => prepareBlankTemplatePrint({ element: templateElement, level: templateLevel })} disabled={printBusy}>{tr('Print / Save as PDF')}</button></div>
+                </article>))}</div>
+              </section>
               <section className="panel template-library-panel"><div className="section-heading"><div><h2>{readingText(tr('Create or copy a template'))}</h2><p>{readingText(tr('Templates are separate from active inspection records. Creating one will not change your current checklist.'))}</p></div></div>
                 <div className="template-controls"><label>{readingText(tr('Structural element for new standard template'))}<select value={templateSourceElement} onChange={event => setTemplateSourceElement(event.target.value)}>{ELEMENTS.map(value => <option key={value} value={value}>{tr(value)}</option>)}</select></label><label>{readingText(tr('Custom template name'))}<input value={newTemplateName} onChange={event => setNewTemplateName(event.target.value)} placeholder={tr('e.g. Typical residential slab')} /></label></div>
                 <div className="custom-template-actions"><button type="button" className="secondary-button" onClick={createFromStandard}>{tr('Create from standard')}</button><button type="button" className="secondary-button" onClick={saveCurrentAsCustom}>{tr('Save current as custom')}</button><button type="button" className="secondary-button" onClick={duplicateCurrentTemplate}>{tr('Duplicate current')}</button></div>
               </section>
               <details className="panel sample-template-library" open>
                 <summary className="sample-template-library-summary"><span className="summary-kicker">{readingText(tr('BUILT-IN SAMPLES'))}</span><strong>{readingText(tr('Sample Templates'))}</strong><small>{SAMPLE_INSPECTIONS.length}</small></summary>
-                <div className="sample-template-grid">{SAMPLE_INSPECTIONS.map(sample => {
+                <div className="sample-template-grid">{filteredSamples.map(sample => {
                   const coverPhoto = SAMPLE_PHOTOS[sample.items.flatMap(item => item.mediaIds)[0]]
                   const photoCount = [...new Set(sample.items.flatMap(item => item.mediaIds || []))].length
                   return <article className="sample-template-card" key={sample.id}>
@@ -1190,10 +1607,10 @@ export default function App() {
                     <div className="sample-template-copy"><span className="sample-template-tag">{readingText(tr('BUILT-IN SAMPLE TEMPLATE'))}</span><h3>{readingText(tr(sample.element))} {readingText(tr('Sample'))}</h3><p>{readingText(tr(sample.description))}</p><small>{sample.items.length} {readingText(tr('items'))} · {photoCount} {readingText(tr('photos'))}</small></div>
                     <div className="sample-template-actions"><button type="button" className="secondary-button" onClick={() => setSampleViewingId(sample.id)}>{tr('View Sample')}</button><button type="button" className="secondary-button" onClick={() => printReport(localizeSample(sample, language))} disabled={printBusy}>{tr('Print / PDF')}</button><button type="button" className="primary-button" onClick={() => handleUseSampleAsTemplate(sample.id)}>{tr('Use Checklist')}</button></div>
                   </article>
-                })}</div>
+                })}{!filteredSamples.length && <p className="global-search-empty">{tr('No matching sample templates.')}</p>}</div>
               </details>
               <section className="panel my-templates-list"><div className="section-heading"><div><h2>{readingText(tr('My Custom Templates'))}</h2><p>{data.customTemplates.length} {readingText(tr('custom templates'))}</p></div></div>
-                {data.customTemplates.length ? <div className="custom-template-grid">{data.customTemplates.map(template => <article className="custom-template-card" key={template.id}><span className="summary-kicker">{readingText(tr('CUSTOM TEMPLATE'))}</span><h3>{template.name}</h3><p>{readingText(tr(template.element))} · {template.items.length} {readingText(tr('items'))}</p><div className="custom-template-card-actions"><button type="button" className="secondary-button" onClick={() => { chooseTemplate(template.id); setShowProjectDetails(true); setActivePage('workspace') }}>{tr('Edit in workspace')}</button><button type="button" className="primary-button" onClick={() => startInspectionFrom(template.id)}>{tr('Start inspection')}</button></div></article>)}</div> : <div className="empty-checklist">{readingText(tr('No custom templates yet. Save or create one above.'))}</div>}
+                {filteredCustomTemplates.length ? <div className="custom-template-grid">{filteredCustomTemplates.map(template => <article className="custom-template-card" key={template.id}><span className="summary-kicker">{readingText(tr('CUSTOM TEMPLATE'))}</span><h3>{template.name}</h3><p>{readingText(tr(template.element))} · {template.items.length} {readingText(tr('items'))}</p><div className="custom-template-card-actions"><button type="button" className="secondary-button" onClick={() => { chooseTemplate(template.id); setShowProjectDetails(true); setActivePage('workspace') }}>{tr('Edit in workspace')}</button><button type="button" className="primary-button" onClick={() => startInspectionFrom(template.id)}>{tr('Start inspection')}</button></div></article>)}</div> : <div className="empty-checklist">{data.customTemplates.length ? tr('No matching custom templates.') : readingText(tr('No custom templates yet. Save or create one above.'))}</div>}
               </section>
             </>}
           </section>}
@@ -1201,8 +1618,8 @@ export default function App() {
           {activePage === 'inspections' && <section className="application-page" aria-labelledby="inspections-page-title">
             <header className="application-page-heading"><div><span className="summary-kicker">{readingText(tr('HISTORY AND RECORDS'))}</span><h1 id="inspections-page-title">{readingText(tr('My Inspections'))}</h1><p>{readingText(tr('Open the current inspection or restore a previous saved record.'))}</p></div></header>
             <section className="panel active-inspection-card"><div><span className="sample-card-badge">{readingText(tr('CURRENT INSPECTION'))}</span><h2>{project.trim() || tr('Untitled project')}</h2><p>{readingText(tr(element))} · {readingText(tr(level))} · {dateText} · {items.length} {readingText(tr('items'))}</p></div><div className="inspection-record-actions"><button type="button" className="secondary-button" onClick={() => setActivePage('workspace')}>{tr('Open current inspection')}</button><button type="button" className="primary-button" onClick={archiveInspection}>{tr('Archive inspection')}</button></div></section>
-            <section className="panel history-records-panel"><div className="section-heading"><div><h2>{readingText(tr('Inspection History'))}</h2><p>{data.inspectionHistory.length} {readingText(tr('archived inspections'))}</p></div></div>
-              {data.inspectionHistory.length ? <div className="history-record-grid">{data.inspectionHistory.map((record, index) => <article className="history-record-card" key={record.id || `${record.inspectionInstanceId || 'legacy'}-${index}`}><div><span className="summary-kicker">{readingText(tr('ARCHIVED INSPECTION'))}</span><h3>{record.project || tr('Untitled project')}</h3><p>{readingText(tr(record.element || 'Slab'))} · {readingText(tr(record.templateName || 'Custom template'))} · {record.date || tr('Not specified')}</p><small>{record.items?.length || 0} {readingText(tr('items'))}{record.savedAt ? ` · ${new Date(record.savedAt).toLocaleString(language === 'ja' ? 'ja-JP' : 'en-US')}` : ''}</small></div><div className="inspection-record-actions"><button type="button" className="secondary-button" onClick={() => restoreInspection(record, index)}>{tr('Restore')}</button><button type="button" className="danger-button" onClick={() => removeInspection(record, index)}>{tr('Remove from history')}</button></div></article>)}</div> : <div className="empty-checklist">{readingText(tr('No archived inspections yet.'))}</div>}
+            <section className="panel history-records-panel"><div className="section-heading"><div><h2>{readingText(tr('Inspection History'))}</h2><p>{searchQuery ? `${filteredHistory.length} ${tr('matching records')} · ${data.inspectionHistory.length} ${tr('total')}` : `${data.inspectionHistory.length} ${tr('archived inspections')}`}</p></div></div>
+              {filteredHistory.length ? <div className="history-record-grid">{filteredHistory.map(record => { const index = data.inspectionHistory.indexOf(record); return <article className="history-record-card" key={record.id || `${record.inspectionInstanceId || 'legacy'}-${index}`}><div><span className="summary-kicker">{readingText(tr('ARCHIVED INSPECTION'))}</span><h3>{record.project || tr('Untitled project')}</h3><p>{readingText(tr(record.element || 'Slab'))} · {readingText(tr(record.templateName || 'Custom template'))} · {record.date || tr('Not specified')}</p><small>{record.items?.length || 0} {readingText(tr('items'))}{record.savedAt ? ` · ${new Date(record.savedAt).toLocaleString(language === 'ja' ? 'ja-JP' : 'en-US')}` : ''}</small></div><div className="inspection-record-actions"><button type="button" className="secondary-button" onClick={() => restoreInspection(record, index)}>{tr('Restore')}</button><button type="button" className="danger-button" onClick={() => removeInspection(record, index)}>{tr('Remove from history')}</button></div></article> })}</div> : <div className="empty-checklist">{searchQuery ? tr('No matching inspections.') : readingText(tr('No archived inspections yet.'))}</div>}
             </section>
             <section className="panel backup-panel"><div className="section-heading"><div><h2>{readingText(tr('Reports and backup'))}</h2><p>{readingText(tr('Backups include inspection data, templates, history and their photos. The Reference PDF is stored separately and is not included. Download backups and store them elsewhere.'))}</p></div></div><div className="backup-actions"><button type="button" className="secondary-button" onClick={exportBackup}>{tr('Download full backup')}</button><label className="secondary-button backup-import-control">{tr('Restore backup')}<input type="file" accept=".ccbackup,.json,application/json" onChange={event => { const file = event.target.files?.[0]; restoreBackup(file); event.target.value = '' }} /></label></div>{backupMessage && <p className="backup-status" role="status">{translateMessage(backupMessage, language)}</p>}</section>
           </section>}
@@ -1210,7 +1627,7 @@ export default function App() {
           {activePage === 'help' && <section className="application-page help-page" aria-labelledby="help-page-title">
             <header className="application-page-heading"><div><span className="summary-kicker">{readingText(tr('FIELD WORKFLOW GUIDE'))}</span><h1 id="help-page-title">{readingText(tr('Help / How to Use'))}</h1><p>{readingText(tr('A practical guide from selecting a structure to saving the inspection record.'))}</p></div></header>
             <ol className="guide-step-list">{[
-              ['Choose Inspection Category', 'Choose Slab, Beam, Column or Footing. ConcreteCheck opens the matching checklist for the new inspection.', 'Select one of the four structural cards on Dashboard. A current inspection with entered data is preserved in History before a new inspection starts.'],
+              ['Choose Inspection Category', 'Choose one of ten supported profiles; Other Structures groups four additional profiles. Bridge remains unavailable.', 'Use an active structure card or open Other Structures on Dashboard. Starting a profile with entered data saves the current inspection to History first.'],
               ['Enter Project Information', 'Add the project, location, drawing revision and inspection date so the record can be identified later.', 'Use Project & Setup to enter the project name, location or grid, structural element, drawing number, revision, inspection date and responsible people.'],
               ['Complete the Checklist', 'Acceptance Criteria explain the expected reference. Quick Checks are reminders. Set the overall status yourself: Pending, OK, Not OK or N/A.', 'Review each requirement and acceptance criteria. Tick the technical Quick Checks as reminders, then manually confirm the item status. N/A remains a deliberate recorded result.'],
               ['Add Photo Evidence', 'Attach photos and record an Observation or Corrective Action when needed.', 'Open an item, choose Take photo or Choose from device, select a caption and evidence type. Each attached photo remains associated with its checklist item.'],
@@ -1235,6 +1652,7 @@ export default function App() {
           <section className="panel checklist-panel" id="checklist-workspace">
             <div className="section-heading checklist-heading"><div><span className="summary-kicker">{readingText(tr('MAIN INSPECTION CHECKLIST'))}</span><h2>{readingText(tr(element))} {readingText(tr('inspection checklist'))}</h2><p>{level === 'Custom' ? activeTemplateName : readingText(activeTemplateName)} · {readingText(tr('Showing'))} {filteredItems.length} {readingText(tr('of'))} {items.length} {readingText(tr('items'))}</p></div><div className="inline-actions"><button className="primary-button add-item-action" onClick={addItem}>+ {tr('Add item')}</button><button className="secondary-button archive-action" onClick={archiveInspection}>{tr('Archive inspection')}</button><button className="secondary-button new-inspection-action" onClick={startNewInspection}>{tr('Start new inspection')}</button></div></div>
             <div className="checklist-toolbar"><input value={searchText} onChange={e => setSearchText(e.target.value)} placeholder={tr('Search checklist items')} /><select aria-label={tr('Filter checklist by status')} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>{FILTER_OPTIONS.map(filter => <option key={filter} value={filter}>{tr(filter)}</option>)}</select><label className="checkbox-label"><input type="checkbox" checked={showCriteria} onChange={e => setShowCriteria(e.target.checked)} /> {readingText(tr('Show acceptance criteria'))}</label></div>
+            <ProjectComplianceNote language={language} showAllReadings={showAllKanjiReadings} />
             <div className="checklist-table">
               <div className="table-header"><span>{readingText(tr('Inspection item'))}</span><span>{readingText(tr('Status'))}</span><span>{readingText(tr('Remarks and action'))}</span><span>{readingText(tr('Remove'))}</span></div>
               {items.length === 0 && <div className="empty-checklist">{readingText(tr('No checklist items. Select Add item to begin.'))}</div>}
@@ -1283,24 +1701,73 @@ export default function App() {
             <footer className="sample-viewer-actions"><button type="button" className="secondary-button" onClick={() => document.getElementById('sample-viewer-checklist')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{tr('View Inspection')}</button><button type="button" className="secondary-button" onClick={() => printReport(viewedSample)} disabled={printBusy}>{tr('Print / PDF')}</button><button type="button" className="primary-button" onClick={() => handleUseSampleAsTemplate(viewedSample.id)}>{tr('Use Checklist')}</button><button type="button" className="secondary-button" onClick={() => setSampleViewingId(null)}>{tr('Back to Gallery')}</button></footer>
           </section>
         </div>}
+        {historySearchPreview && <div className="history-search-preview-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setHistorySearchPreview(null) }}>
+          <section className="history-search-preview-dialog" ref={historySearchPreviewRef} role="dialog" aria-modal="true" aria-labelledby="history-search-preview-title" tabIndex="-1">
+            <header><div><span className="summary-kicker">{tr('Archived inspection')}</span><h2 id="history-search-preview-title">{historySearchPreview.project || tr('Untitled project')}</h2><p>{tr(historySearchPreview.element || 'Slab')} · {tr(historySearchPreview.templateName || 'Custom template')} · {historySearchPreview.date || tr('Not specified')}</p></div><button type="button" className="sample-viewer-close" aria-label={tr('Close')} onClick={() => setHistorySearchPreview(null)}>×</button></header>
+            <div className="history-search-preview-meta">
+              {[[tr('Project Location'), historySearchPreview.location], [tr('Floor / Level'), historySearchPreview.floorLevel], [tr('Drawing Number'), historySearchPreview.drawing], [tr('Drawing Revision'), historySearchPreview.revision], [tr('Inspector'), historySearchPreview.inspector], [tr('Contractor'), historySearchPreview.contractor], [tr('Engineer'), historySearchPreview.engineer]].filter(([, value]) => value).map(([label, value]) => <div key={label}><strong>{label}</strong><span>{value}</span></div>)}
+            </div>
+            <div className="history-search-preview-items">
+              {(historySearchPreview.items || []).map((item, index) => <article key={item.id || index}>
+                <div><span>{tr('ITEM')} {String(index + 1).padStart(2, '0')} · {tr(item.category || 'GENERAL')}</span><strong className={`sample-status sample-status-${String(item.status || 'Pending').toLowerCase().replace(' ', '-')}`}>{tr(item.status || 'Pending')}</strong></div>
+                <h3>{tr(item.requirement || tr('Untitled inspection item'))}</h3>
+                {item.criteria && <p><strong>{tr('Acceptance criteria')}:</strong> {tr(item.criteria)}</p>}
+                {(item.notes?.observations || item.notes?.comments || item.remarks) && <p><strong>{tr('Inspection observations')}:</strong> {item.notes?.observations || item.remarks}{item.notes?.comments ? ` · ${item.notes.comments}` : ''}</p>}
+                {(item.actions || []).map(action => <p key={action.id}><strong>{tr('Corrective Action')}:</strong> {action.description}{action.dueDate ? ` · ${tr('Due date')}: ${action.dueDate}` : ''}</p>)}
+              </article>)}
+              {!historySearchPreview.items?.length && <p>{tr('No checklist items were saved in this inspection.')}</p>}
+            </div>
+            <footer><button type="button" className="secondary-button" onClick={() => setHistorySearchPreview(null)}>{tr('Close')}</button><button type="button" className="primary-button" onClick={() => { const index = data.inspectionHistory.indexOf(historySearchPreview); if (index >= 0) restoreInspection(historySearchPreview, index); setHistorySearchPreview(null) }} disabled={!data.inspectionHistory.includes(historySearchPreview)}>{tr('Restore')}</button></footer>
+          </section>
+        </div>}
+        {blankTemplatePreview && <div className="blank-template-preview-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setBlankTemplatePreview(null) }}>
+          <section className="blank-template-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="blank-template-preview-title" lang={language}>
+            <header className="blank-template-preview-header"><div><span className="summary-kicker">{readingText(tr('BLANK FIELD FORM'))}</span><h2 id="blank-template-preview-title">{readingText(tr(blankTemplatePreview.element))} · {readingText(tr(blankTemplatePreview.level))}</h2><p>{readingText(tr('Preview of the blank printable checklist. No inspection data will be changed.'))}</p></div><button type="button" className="sample-viewer-close" aria-label={tr('Close preview')} onClick={() => setBlankTemplatePreview(null)}>×</button></header>
+            <div className="blank-template-preview-content">
+              <div className="blank-preview-meta"><span>{tr('Project Name')}</span><span>{tr('Project Location')}</span><span>{tr('Inspection Date')}</span><span>{tr('Drawing Number')}</span><span>{tr('Drawing Revision')}</span><span>{tr('Level / Grid')}</span><span>{tr('Contractor')}</span><span>{tr('Inspector')}</span><span>{tr('Engineer')}</span></div>
+              <ProjectComplianceNote language={language} showAllReadings={showAllKanjiReadings} />
+              <div className="blank-preview-checklist">{blankTemplatePreview.items.map((item, index) => <article key={item.id}><header><strong>{tr('ITEM')} {String(index + 1).padStart(2, '0')} · {readingText(tr(item.category))}</strong><span>{readingText(tr('Result'))}: □ {tr('OK')} □ {tr('Not OK')} □ {tr('N/A')}</span></header><h3>{readingText(item.requirement)}</h3><p><strong>{tr('Acceptance criteria')}:</strong> {readingText(tr(item.criteria))}</p><div><strong>{tr('Remarks')}</strong><i /><i /><i /><i /></div></article>)}</div>
+              <div className="blank-preview-signatures"><span>{tr('Inspector')} — {tr('Signature')} / {tr('Date')}</span><span>{tr('Contractor')} — {tr('Signature')} / {tr('Date')}</span><span>{tr('Engineer')} — {tr('Signature')} / {tr('Date')}</span></div>
+            </div>
+            <footer className="blank-template-preview-actions"><button type="button" className="secondary-button" onClick={() => setBlankTemplatePreview(null)}>{tr('Close preview')}</button><button type="button" className="primary-button" onClick={() => prepareBlankTemplatePrint(blankTemplatePreview)} disabled={printBusy}>{tr('Print / Save as PDF')}</button></footer>
+          </section>
+        </div>}
       </div>
     </div>
 
-    <article className={`print-report print-${reportLayout.toLowerCase()}${sampleReportClass}`} lang={language}>
-      <header className="print-header"><div className="print-brand">CONCRETECHECK</div><div className="print-document-label">{tr('INSPECTION RECORD')}</div><h1>{tr('CONCRETE PRE-POUR INSPECTION REPORT')}</h1><p>{tr('Pre-pour inspection and approval record')}</p>{sampleReportProfile && <div className="print-sample-profile"><strong>{tr(reportData.sampleReportTitle)}</strong><span>{tr(reportData.sampleReportFocus)}</span></div>}</header>
-
-      <section className="print-section"><h2>{tr('1. PROJECT INFORMATION')}</h2><table className="print-info-table"><tbody>
-        <tr><th>{tr('Project name')}</th><td>{reportData.project || tr('Not specified')}</td><th>{tr('Structural element')}</th><td>{tr(reportElement)}</td></tr>
-        <tr><th>{tr('Floor / Level')}</th><td>{tr(reportData.floorLevel || 'Not specified')}</td><th>{tr('Location / Grid')}</th><td>{reportData.location || tr('Not specified')}</td></tr>
-        <tr><th>{tr('Inspection date')}</th><td>{reportDateText}</td><th>{tr('Drawing number')}</th><td>{reportData.drawing || tr('Not specified')}</td></tr>
-        <tr><th>{tr('Drawing revision')}</th><td>{reportData.revision || tr('Not specified')}</td><th>{tr('Checklist template')}</th><td>{reportTemplateName}</td></tr>
-        <tr><th>{tr('Report design')}</th><td>{tr(reportLayout)}</td><th>{tr('Inspector')}</th><td>{reportData.inspector || tr('Not specified')}</td></tr>
+    {blankTemplatePrint && <article className="print-report print-blank-template" lang={language}>
+      <header className="blank-print-header"><div className="print-brand">CONCRETECHECK</div><h1>{tr(blankTemplatePrint.element)} — {tr(blankTemplatePrint.level)} {tr('Pre-Pour Inspection Checklist')}</h1><p>{tr('Blank field form · Use project-approved drawings, specifications and inspection requirements.')}</p><div className="blank-print-compliance"><strong>{tr('Inspection criteria')}:</strong> {tr('Check the observable site conditions described in each item.')} <strong>{tr('Project compliance')}:</strong> {tr('Verify project values, materials, tolerances, testing, hold points and required approvals against current approved drawings, specifications, the ITP and method statements.')} <strong>{tr('Applicable standards')}:</strong> {tr('Apply standards adopted by the project or required by the local jurisdiction.')}</div></header>
+      <section className="blank-print-project"><h2>{tr('PROJECT AND INSPECTION DETAILS')}</h2><table><tbody>
+        {[[tr('Project Name'), tr('Project Location')], [tr('Inspection Date'), tr('Drawing Number')], [tr('Drawing Revision'), tr('Level / Grid')], [tr('Contractor'), tr('Inspector')], [tr('Engineer'), tr('')]].map((row, index) => <tr key={index}>{row.map((label, cellIndex) => <Fragment key={`${index}-${cellIndex}`}><th>{label}</th><td><span className="blank-print-fill-line" /></td></Fragment>)}</tr>)}
       </tbody></table></section>
+      <section className="blank-print-checklist"><h2>{tr('INSPECTION CHECKLIST')}</h2><table className="blank-form-table"><thead><tr><th className="blank-form-no">{tr('No.')}</th><th>{tr('Inspection requirement and acceptance criteria')}</th><th className="blank-form-result">{tr('Result')}</th><th className="blank-form-remarks">{tr('Remarks')}</th></tr></thead><tbody>
+        {blankTemplatePrint.items.map((item, index) => <tr key={item.id}>
+          <td className="blank-form-no">{String(index + 1).padStart(2, '0')}</td>
+          <td className="blank-form-requirement"><strong>{item.requirement}</strong><p className="blank-form-criteria"><b>{tr('Acceptance criteria')}:</b> {tr(item.criteria)}</p></td>
+          <td className="blank-form-result"><span className="blank-status-choice"><i />{tr('OK')}</span><span className="blank-status-choice"><i />{tr('Not OK')}</span><span className="blank-status-choice"><i />{tr('N/A')}</span></td>
+          <td className="blank-form-remarks"><span /><span /><span /><span /></td>
+        </tr>)}
+      </tbody></table></section>
+      <section className="blank-print-signatures"><h2>{tr('INSPECTION SIGN-OFF')}</h2><table><thead><tr><th>{tr('Inspector')}</th><th>{tr('Contractor')}</th><th>{tr('Engineer')}</th></tr></thead><tbody><tr><td><span>{tr('Name')}</span><i /></td><td><span>{tr('Name')}</span><i /></td><td><span>{tr('Name')}</span><i /></td></tr><tr><td><span>{tr('Signature')}</span><i /></td><td><span>{tr('Signature')}</span><i /></td><td><span>{tr('Signature')}</span><i /></td></tr><tr><td><span>{tr('Date')}</span><i /></td><td><span>{tr('Date')}</span><i /></td><td><span>{tr('Date')}</span><i /></td></tr></tbody></table></section>
+      <footer className="blank-print-footer">{tr('General guidance only. Verify each check against current approved project documents.')}</footer>
+    </article>}
 
-      <section className="print-section"><h2>{tr('2. INSPECTION SUMMARY')}</h2><table className="print-summary-table"><thead><tr><th>{tr('Total items')}</th><th>{tr('OK')}</th><th>{tr('Not OK')}</th><th>{tr('Pending')}</th><th>{tr('N/A')}</th><th>{tr('Progress')}</th></tr></thead><tbody><tr><td>{reportItems.length}</td><td>{reportCounts.ok}</td><td>{reportCounts.failed}</td><td>{reportCounts.pending}</td><td>{reportCounts.na}</td><td>{reportProgress}%</td></tr></tbody></table></section>
+    {!blankTemplatePrint && <article className={`print-report print-${reportLayout.toLowerCase()}${sampleReportClass}`} lang={language}>
+      <header className="print-header">
+        {reportData.companyProfile && (Object.values(reportData.companyProfile).some(value => typeof value === 'string' && value.trim()) || reportData.companyProfile.logoBlob)
+          ? <div className="print-company-block">{reportData.companyProfile.logoBlob && <img className="print-company-logo" src={companyLogoUrl} alt={tr('Company logo')} />}<div>{reportData.companyProfile.name && <strong className="print-company-name">{reportData.companyProfile.name}</strong>}{reportData.companyProfile.address && <p>{reportData.companyProfile.address}</p>}{[reportData.companyProfile.phone, reportData.companyProfile.email, reportData.companyProfile.website].filter(Boolean).length > 0 && <p>{[reportData.companyProfile.phone, reportData.companyProfile.email, reportData.companyProfile.website].filter(Boolean).join(' · ')}</p>}{reportData.companyProfile.registrationNumber && <p>{tr('Company Registration / Reference Number')}: {reportData.companyProfile.registrationNumber}</p>}</div></div>
+          : <div className="print-brand">CONCRETECHECK</div>}
+        <div className="print-document-label">{tr('INSPECTION RECORD')}</div><h1>{tr('CONCRETE PRE-POUR INSPECTION REPORT')}</h1>
+        <div className="print-report-meta"><span><strong>{tr('Report reference')}:</strong> {reportData.reportReference || reportData.inspectionInstanceId || tr('Not specified')}</span><span><strong>{tr('Inspection date')}:</strong> {reportDateText}</span></div>
+        {sampleReportProfile && <div className="print-sample-profile"><strong>{tr(reportData.sampleReportTitle)}</strong><span>{tr(reportData.sampleReportFocus)}</span></div>}
+      </header>
+
+      <section className="print-section"><h2>{tr('1. PROJECT INFORMATION')}</h2>{reportProjectRows.length ? <table className="print-info-table"><tbody>{reportProjectRows.map((row, rowIndex) => <tr key={rowIndex}>{row.map(([label, value]) => <Fragment key={label}><th>{label}</th><td>{value}</td></Fragment>)}{row.length === 1 && <td colSpan="2" />}</tr>)}</tbody></table> : <p className="print-empty-section">{tr('No project information entered.')}</p>}</section>
+
+      <section className="print-section"><h2>{tr('2. INSPECTION SUMMARY')}</h2><table className="print-summary-table"><thead><tr><th>{tr('Total items')}</th><th>{tr('OK')}</th><th>{tr('Not OK')}</th><th>{tr('Pending')}</th><th>{tr('N/A')}</th><th>{tr('Progress')}</th></tr></thead><tbody><tr><td>{reportItems.length}</td><td>{reportCounts.ok}</td><td>{reportCounts.failed}</td><td>{reportCounts.pending}</td><td>{reportCounts.na}</td><td>{reportProgress}%</td></tr></tbody></table><div className={`print-overall-status${reportCounts.failed ? ' is-action-required' : ''}`}><strong>{tr('Overall inspection status')}</strong><span>{reportOverallStatus}</span><small>{tr('Recorded status does not constitute project or engineering approval.')}</small></div></section>
 
       <section className="print-section print-checklist-section"><h2>{reportChecklistNumber}. {tr(reportElement).toUpperCase()} {tr('INSPECTION CHECKLIST')}</h2><table className="print-checklist-table"><thead><tr>
-        <th className="print-no">{tr('No.')}</th><th>{tr('Inspection requirement')}</th><th className="print-status">{tr('Status')}</th>
+        <th className="print-no">{tr('No.')}</th><th>{tr('Inspection requirement')}</th><th className="print-status">{tr('Status')}</th><th>{tr('Inspection notes')}</th><th>{tr('Corrective action / remarks')}</th>
       </tr></thead><tbody>
         {reportChecklistGroups.map(group => <Fragment key={`group-${group.category}-${group.items[0]?.index}`}>
           <tr className="print-category-heading" key={`category-${group.category}-${group.items[0]?.index}`}><th colSpan="3" scope="rowgroup">{group.category}</th></tr>
@@ -1309,9 +1776,12 @@ export default function App() {
             <td className="print-requirement-cell">
               <strong>{item.requirement || tr('Not specified')}</strong>
               {item.criteria && <div className="print-criteria">{item.criteria}</div>}
+              {!CORE_ELEMENTS.includes(reportElement) && <div className="print-standard-reference"><strong>{tr('Standard reference')}:</strong> {tr(standardReferenceFor(reportElement))}</div>}
               {item.subChecks?.length > 0 && <ul className="print-subchecks">{item.subChecks.map(check => <li key={check.id}><span className={`print-subcheck-mark${check.checked ? ' is-checked' : ''}`}>{check.checked ? '✓' : ''}</span>{check.label}</li>)}</ul>}
             </td>
             <td className={`print-status print-status-${String(item.status || 'Pending').toLowerCase().replace(' ', '-')}`}>{tr(item.status || 'Pending')}</td>
+            <td>{[item.notes?.observations || item.remarks, item.notes?.comments].filter(Boolean).join('\n') || '—'}</td>
+            <td>{[...(item.actions || []).map(action => [action.description, action.responsiblePerson && `${tr('Responsible:')} ${action.responsiblePerson}`, action.dueDate && `${tr('Due:')} ${action.dueDate}`].filter(Boolean).join(' · ')), ...(item.correctiveAction && !(item.actions || []).length ? [item.correctiveAction] : [])].filter(Boolean).join('\n') || '—'}</td>
           </tr>)}
         </Fragment>)}
       </tbody></table></section>
@@ -1344,13 +1814,13 @@ export default function App() {
 
       <section className="print-section print-signoff-section">
         <section className="print-note"><strong>{tr('Inspection note')}</strong><p>{reportData.inspectionNote ? tr(reportData.inspectionNote) : tr('Verify all requirements against the latest approved drawings, project specifications and applicable inspection criteria. This checklist is a recording tool and does not replace project-specific technical approval.')}</p></section>
-        <h2>{reportSignoffNumber}. {tr('INSPECTION SIGN-OFF')}</h2><table className="print-sign-table"><thead><tr><th>{tr('Inspector')}</th><th>{tr('Contractor representative')}</th><th>{tr('Engineer')}</th></tr></thead><tbody>
-        <tr><td>{reportData.inspector || ' '}</td><td>{reportData.contractor || ' '}</td><td>{reportData.engineer || ' '}</td></tr>
+        <h2>{reportSignoffNumber}. {tr('INSPECTION SIGN-OFF')}</h2><table className="print-sign-table"><thead><tr><th>{tr('Inspected By')}</th><th>{tr('Reviewed By')}</th><th>{tr('Approved By')}</th></tr></thead><tbody>
+        <tr><td>{reportData.inspector || ' '}{reportData.inspectorDesignation && <small>{reportData.inspectorDesignation}</small>}</td><td>{reportData.reviewer || ' '}</td><td>{reportData.approver || ' '}</td></tr>
         <tr><td>{tr('Signature: __________________')}</td><td>{tr('Signature: __________________')}</td><td>{tr('Signature: __________________')}</td></tr>
         <tr><td>{tr('Date: _______________________')}</td><td>{tr('Date: _______________________')}</td><td>{tr('Date: _______________________')}</td></tr>
       </tbody></table></section>
 
       <footer className="print-footer">{tr('ConcreteCheck · Concrete Pre-Pour Inspection Report')}</footer>
-    </article>
+    </article>}
   </>
 }
