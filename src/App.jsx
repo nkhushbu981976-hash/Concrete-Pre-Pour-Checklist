@@ -7,6 +7,7 @@ import ChecklistItemCard, { StatusSegmentedControl, SubCheckList } from './compo
 import { createBackup, parseBackup, importBackup } from './storage/backup.js'
 import { getReferencePdf, removeReferencePdf, saveReferencePdf } from './storage/referencePdfDb.js'
 import { getCompanyProfile, saveCompanyProfile } from './storage/companyProfileDb.js'
+import { BLANK_TEMPLATE_FIELDS, createBlankTemplateFields, getReportItemAnnotations } from './print/printData.js'
 import { LANGUAGE_KEY, localizeItem, translate, translateMessage, translateConfirm } from './i18n.js'
 import JapaneseReadingText from './components/JapaneseReadingText.jsx'
 import slabSamplePhotoUrl from './assets/sample-inspections/slab-pre-pour.jpg'
@@ -1328,6 +1329,7 @@ export default function App() {
     }
   }
 
+  const blankHasCompanyProfile = Boolean(blankTemplatePrint?.companyProfile && (Object.values(blankTemplatePrint.companyProfile).some(value => typeof value === 'string' && value.trim()) || blankTemplatePrint.companyProfile.logoBlob))
   const reportData = printSnapshot || data
   const reportItems = reportData.items.map(item => localizeItem(item, language))
   const reportCounts = {
@@ -1356,20 +1358,15 @@ export default function App() {
     group.items.push({ item, index })
     return groups
   }, [])
-  const reportEvidenceItems = reportItems.map((item, index) => {
-    const observation = String(item.notes?.observations || item.remarks || '').trim()
-    const comments = String(item.notes?.comments || '').trim()
-    const actions = (item.actions || []).filter(action => [action.description, action.responsiblePerson, action.dueDate].some(value => String(value || '').trim()))
-    const legacyAction = !actions.length ? String(item.correctiveAction || '').trim() : ''
-    const photoIds = item.mediaIds || []
-    return { item, index, observation, comments, actions, legacyAction, photoIds }
-  }).filter(entry => entry.observation || entry.comments || entry.actions.length || entry.legacyAction || entry.photoIds.length)
+  const reportEvidenceItems = reportItems.map((item, index) => ({ item, index, photoIds: item.mediaIds || [] }))
+    .filter(entry => entry.photoIds.length)
   const reportChecklistNumber = 3
   const reportEvidenceNumber = reportChecklistNumber + 1
   const reportSignoffNumber = reportEvidenceNumber + 1
   const reportElement = reportData.element
   const reportLayout = reportData.reportDesign
   const sampleReportProfile = reportData.sampleReportProfile || ''
+  const reportHasCompanyProfile = Boolean(reportData.companyProfile && (Object.values(reportData.companyProfile).some(value => typeof value === 'string' && value.trim()) || reportData.companyProfile.logoBlob))
   const sampleReportClass = sampleReportProfile ? ` print-sample-report print-sample-${sampleReportProfile}` : ''
   const reportTemplateName = reportData.level === 'Custom'
     ? reportData.customTemplates.find(template => template.id === reportData.selectedTemplateId)?.name || 'Custom template'
@@ -1384,10 +1381,10 @@ export default function App() {
     [tr('Structural element'), tr(reportElement)], [tr('Floor / Level'), reportData.floorLevel],
     [tr('Work Package / Level / Grid'), reportData.workPackage], [tr('Drawing number'), reportData.drawing],
     [tr('Drawing revision'), reportData.revision], [tr('Inspection date'), reportDateText],
-    [tr('Inspection reference'), reportData.reportReference], [tr('Checklist template'), reportTemplateName],
+    [tr('Checklist template'), reportTemplateName],
     [tr('Report design'), tr(reportLayout)], [tr('Inspector'), reportData.inspector],
     [tr('Inspector designation'), reportData.inspectorDesignation], [tr('Contractor representative'), reportData.contractor],
-    [tr('Engineer'), reportData.engineer],
+    [tr('Engineer'), reportData.engineer], [tr('Reviewed By'), reportData.reviewer], [tr('Approved By'), reportData.approver],
   ].filter(([, value]) => String(value || '').trim())
   const reportProjectRows = Array.from({ length: Math.ceil(reportProjectFields.length / 2) }, (_, index) => reportProjectFields.slice(index * 2, index * 2 + 2))
   const normalizeSearchText = value => String(value || '').normalize('NFKC').toLocaleLowerCase(language === 'ja' ? 'ja' : 'en')
@@ -1447,7 +1444,13 @@ export default function App() {
     printRequestRef.current = true
     setPrintBusy(true)
     setPrintStatus('Preparing Print Preview…')
-    setBlankTemplatePrint({ element: template.element, level: template.level, items: makeItems(template.element, template.level) })
+    setBlankTemplatePrint({
+      element: template.element,
+      level: template.level,
+      items: makeItems(template.element, template.level),
+      fields: createBlankTemplateFields(template.fields),
+      companyProfile: companyProfileLoaded ? companyProfile : null,
+    })
     setPrintSnapshot(null)
     setReportPhotos({})
     setPrintReady(true)
@@ -1590,7 +1593,7 @@ export default function App() {
                 <div className="section-heading"><div><span className="summary-kicker">{readingText(tr('PRINTABLE FIELD FORMS'))}</span><h2 id="blank-template-heading">{readingText(tr('Blank printable checklists'))}</h2><p>{readingText(tr('Preview or print a blank A4 checklist using the existing inspection items and acceptance criteria.'))}</p></div></div>
                 <div className="blank-template-grid">{ELEMENTS.flatMap(templateElement => LEVELS.map(templateLevel => <article className="blank-template-card" key={`${templateElement}-${templateLevel}`}>
                   <div><span className="blank-template-element-icon"><StructuralIcon element={templateElement} /></span><h3>{readingText(tr(templateElement))} <span>· {readingText(tr(templateLevel))}</span></h3><p>{makeItems(templateElement, templateLevel).length} {readingText(tr('checklist items'))}</p></div>
-                  <div className="blank-template-actions"><button type="button" className="secondary-button" onClick={() => setBlankTemplatePreview({ element: templateElement, level: templateLevel, items: makeItems(templateElement, templateLevel) })}>{tr('Preview')}</button><button type="button" className="primary-button" onClick={() => prepareBlankTemplatePrint({ element: templateElement, level: templateLevel })} disabled={printBusy}>{tr('Print / Save as PDF')}</button></div>
+                  <div className="blank-template-actions"><button type="button" className="secondary-button" onClick={() => setBlankTemplatePreview({ element: templateElement, level: templateLevel, items: makeItems(templateElement, templateLevel), fields: createBlankTemplateFields() })}>{tr('Preview')}</button><button type="button" className="primary-button" onClick={() => setBlankTemplatePreview({ element: templateElement, level: templateLevel, items: makeItems(templateElement, templateLevel), fields: createBlankTemplateFields() })} disabled={printBusy}>{tr('Print / Save as PDF')}</button></div>
                 </article>))}</div>
               </section>
               <section className="panel template-library-panel"><div className="section-heading"><div><h2>{readingText(tr('Create or copy a template'))}</h2><p>{readingText(tr('Templates are separate from active inspection records. Creating one will not change your current checklist.'))}</p></div></div>
@@ -1722,11 +1725,11 @@ export default function App() {
         </div>}
         {blankTemplatePreview && <div className="blank-template-preview-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setBlankTemplatePreview(null) }}>
           <section className="blank-template-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="blank-template-preview-title" lang={language}>
-            <header className="blank-template-preview-header"><div><span className="summary-kicker">{readingText(tr('BLANK FIELD FORM'))}</span><h2 id="blank-template-preview-title">{readingText(tr(blankTemplatePreview.element))} · {readingText(tr(blankTemplatePreview.level))}</h2><p>{readingText(tr('Preview of the blank printable checklist. No inspection data will be changed.'))}</p></div><button type="button" className="sample-viewer-close" aria-label={tr('Close preview')} onClick={() => setBlankTemplatePreview(null)}>×</button></header>
+            <header className="blank-template-preview-header"><div><span className="summary-kicker">{readingText(tr('BLANK FIELD FORM'))}</span><h2 id="blank-template-preview-title">{readingText(tr(blankTemplatePreview.element))} · {readingText(tr(blankTemplatePreview.level))}</h2><p>{readingText(tr('Blank template preview — your saved inspection records will remain unchanged.'))}</p></div><button type="button" className="sample-viewer-close" aria-label={tr('Close preview')} onClick={() => setBlankTemplatePreview(null)}>×</button></header>
             <div className="blank-template-preview-content">
-              <div className="blank-preview-meta"><span>{tr('Project Name')}</span><span>{tr('Project Location')}</span><span>{tr('Inspection Date')}</span><span>{tr('Drawing Number')}</span><span>{tr('Drawing Revision')}</span><span>{tr('Level / Grid')}</span><span>{tr('Contractor')}</span><span>{tr('Inspector')}</span><span>{tr('Engineer')}</span></div>
+              <section className="blank-template-project-fields" aria-label={tr('Project information (optional)')}><h3>{tr('Project information (optional)')}</h3><p>{tr('Leave fields blank to fill the printed form by hand.')}</p><div>{BLANK_TEMPLATE_FIELDS.map(field => <label key={field.key}>{tr(field.label)}<input type={field.type || 'text'} value={blankTemplatePreview.fields?.[field.key] || ''} onChange={event => setBlankTemplatePreview(current => ({ ...current, fields: { ...createBlankTemplateFields(current.fields), [field.key]: event.target.value } }))} /></label>)}</div></section>
               <ProjectComplianceNote language={language} showAllReadings={showAllKanjiReadings} />
-              <div className="blank-preview-checklist">{blankTemplatePreview.items.map((item, index) => <article key={item.id}><header><strong>{tr('ITEM')} {String(index + 1).padStart(2, '0')} · {readingText(tr(item.category))}</strong><span>{readingText(tr('Result'))}: □ {tr('OK')} □ {tr('Not OK')} □ {tr('N/A')}</span></header><h3>{readingText(item.requirement)}</h3><p><strong>{tr('Acceptance criteria')}:</strong> {readingText(tr(item.criteria))}</p><div><strong>{tr('Remarks')}</strong><i /><i /><i /><i /></div></article>)}</div>
+              <div className="blank-preview-checklist">{blankTemplatePreview.items.map((item, index) => <article key={item.id}><header><strong>{tr('ITEM')} {String(index + 1).padStart(2, '0')} · {readingText(tr(item.category))}</strong><span>{readingText(tr('Result'))}: □ {tr('OK')} □ {tr('Not OK')} □ {tr('Pending')} □ {tr('N/A')}</span></header><h3>{readingText(item.requirement)}</h3><p><strong>{tr('Acceptance criteria')}:</strong> {readingText(tr(item.criteria))}</p><div><strong>{tr('Remarks')}</strong><i /><i /><i /><i /></div></article>)}</div>
               <div className="blank-preview-signatures"><span>{tr('Inspector')} — {tr('Signature')} / {tr('Date')}</span><span>{tr('Contractor')} — {tr('Signature')} / {tr('Date')}</span><span>{tr('Engineer')} — {tr('Signature')} / {tr('Date')}</span></div>
             </div>
             <footer className="blank-template-preview-actions"><button type="button" className="secondary-button" onClick={() => setBlankTemplatePreview(null)}>{tr('Close preview')}</button><button type="button" className="primary-button" onClick={() => prepareBlankTemplatePrint(blankTemplatePreview)} disabled={printBusy}>{tr('Print / Save as PDF')}</button></footer>
@@ -1735,30 +1738,35 @@ export default function App() {
       </div>
     </div>
 
-    {blankTemplatePrint && <article className="print-report print-blank-template" lang={language}>
+    {blankTemplatePrint && <article className={`print-report print-blank-template${blankHasCompanyProfile ? ' has-company-profile' : ''}`} lang={language}>
       <header className="blank-print-header"><div className="print-brand">CONCRETECHECK</div><h1>{tr(blankTemplatePrint.element)} — {tr(blankTemplatePrint.level)} {tr('Pre-Pour Inspection Checklist')}</h1><p>{tr('Blank field form · Use project-approved drawings, specifications and inspection requirements.')}</p><div className="blank-print-compliance"><strong>{tr('Inspection criteria')}:</strong> {tr('Check the observable site conditions described in each item.')} <strong>{tr('Project compliance')}:</strong> {tr('Verify project values, materials, tolerances, testing, hold points and required approvals against current approved drawings, specifications, the ITP and method statements.')} <strong>{tr('Applicable standards')}:</strong> {tr('Apply standards adopted by the project or required by the local jurisdiction.')}</div></header>
+      {blankHasCompanyProfile && <div className="print-company-block blank-print-company">{blankTemplatePrint.companyProfile.logoBlob && companyLogoUrl && <img className="print-company-logo" src={companyLogoUrl} alt={tr('Company logo')} />}<div>{blankTemplatePrint.companyProfile.name && <strong className="print-company-name">{blankTemplatePrint.companyProfile.name}</strong>}{blankTemplatePrint.companyProfile.address && <p>{blankTemplatePrint.companyProfile.address}</p>}{[blankTemplatePrint.companyProfile.phone, blankTemplatePrint.companyProfile.email, blankTemplatePrint.companyProfile.website].filter(Boolean).length > 0 && <p>{[blankTemplatePrint.companyProfile.phone, blankTemplatePrint.companyProfile.email, blankTemplatePrint.companyProfile.website].filter(Boolean).join(' · ')}</p>}</div></div>}
       <section className="blank-print-project"><h2>{tr('PROJECT AND INSPECTION DETAILS')}</h2><table><tbody>
-        {[[tr('Project Name'), tr('Project Location')], [tr('Inspection Date'), tr('Drawing Number')], [tr('Drawing Revision'), tr('Level / Grid')], [tr('Contractor'), tr('Inspector')], [tr('Engineer'), tr('')]].map((row, index) => <tr key={index}>{row.map((label, cellIndex) => <Fragment key={`${index}-${cellIndex}`}><th>{label}</th><td><span className="blank-print-fill-line" /></td></Fragment>)}</tr>)}
+        {Array.from({ length: Math.ceil(BLANK_TEMPLATE_FIELDS.length / 2) }, (_, index) => BLANK_TEMPLATE_FIELDS.slice(index * 2, index * 2 + 2)).map((row, rowIndex) => <tr key={rowIndex}>{row.map(field => <Fragment key={field.key}><th>{tr(field.label)}</th><td><span className={`blank-print-fill-line${blankTemplatePrint.fields[field.key] ? ' has-value' : ''}`}>{blankTemplatePrint.fields[field.key]}</span></td></Fragment>)}{row.length === 1 && <><td colSpan="2" /></>}</tr>)}
       </tbody></table></section>
       <section className="blank-print-checklist"><h2>{tr('INSPECTION CHECKLIST')}</h2><table className="blank-form-table"><thead><tr><th className="blank-form-no">{tr('No.')}</th><th>{tr('Inspection requirement and acceptance criteria')}</th><th className="blank-form-result">{tr('Result')}</th><th className="blank-form-remarks">{tr('Remarks')}</th></tr></thead><tbody>
         {blankTemplatePrint.items.map((item, index) => <tr key={item.id}>
           <td className="blank-form-no">{String(index + 1).padStart(2, '0')}</td>
           <td className="blank-form-requirement"><strong>{item.requirement}</strong><p className="blank-form-criteria"><b>{tr('Acceptance criteria')}:</b> {tr(item.criteria)}</p></td>
-          <td className="blank-form-result"><span className="blank-status-choice"><i />{tr('OK')}</span><span className="blank-status-choice"><i />{tr('Not OK')}</span><span className="blank-status-choice"><i />{tr('N/A')}</span></td>
+          <td className="blank-form-result"><span className="blank-status-choice"><i />{tr('Pending')}</span><span className="blank-status-choice"><i />{tr('OK')}</span><span className="blank-status-choice"><i />{tr('Not OK')}</span><span className="blank-status-choice"><i />{tr('N/A')}</span></td>
           <td className="blank-form-remarks"><span /><span /><span /><span /></td>
         </tr>)}
       </tbody></table></section>
-      <section className="blank-print-signatures"><h2>{tr('INSPECTION SIGN-OFF')}</h2><table><thead><tr><th>{tr('Inspector')}</th><th>{tr('Contractor')}</th><th>{tr('Engineer')}</th></tr></thead><tbody><tr><td><span>{tr('Name')}</span><i /></td><td><span>{tr('Name')}</span><i /></td><td><span>{tr('Name')}</span><i /></td></tr><tr><td><span>{tr('Signature')}</span><i /></td><td><span>{tr('Signature')}</span><i /></td><td><span>{tr('Signature')}</span><i /></td></tr><tr><td><span>{tr('Date')}</span><i /></td><td><span>{tr('Date')}</span><i /></td><td><span>{tr('Date')}</span><i /></td></tr></tbody></table></section>
+      <section className="blank-print-notes"><h2>{tr('Inspection notes and corrective actions (optional)')}</h2><table><tbody><tr>
+        <td><strong>{tr('Inspection notes')}</strong>{Array.from({ length: 4 }, (_, index) => <i key={`note-${index}`} />)}</td>
+        <td><strong>{tr('Corrective action / remarks')}</strong>{Array.from({ length: 4 }, (_, index) => <i key={`action-${index}`} />)}</td>
+      </tr></tbody></table></section>
+      <section className="blank-print-signatures"><h2>{tr('INSPECTION SIGN-OFF')}</h2><table><thead><tr><th>{tr('Inspected By')}</th><th>{tr('Reviewed By')}</th><th>{tr('Approved By')}</th></tr></thead><tbody><tr><td><span>{tr('Name')}</span><i /></td><td><span>{tr('Name')}</span><i /></td><td><span>{tr('Name')}</span><i /></td></tr><tr><td><span>{tr('Signature')}</span><i /></td><td><span>{tr('Signature')}</span><i /></td><td><span>{tr('Signature')}</span><i /></td></tr><tr><td><span>{tr('Date')}</span><i /></td><td><span>{tr('Date')}</span><i /></td><td><span>{tr('Date')}</span><i /></td></tr></tbody></table></section>
       <footer className="blank-print-footer">{tr('General guidance only. Verify each check against current approved project documents.')}</footer>
     </article>}
 
-    {!blankTemplatePrint && <article className={`print-report print-${reportLayout.toLowerCase()}${sampleReportClass}`} lang={language}>
+    {!blankTemplatePrint && <article className={`print-report print-${reportLayout.toLowerCase()}${sampleReportClass}${reportHasCompanyProfile ? ' has-company-profile' : ''}`} lang={language}>
       <header className="print-header">
-        {reportData.companyProfile && (Object.values(reportData.companyProfile).some(value => typeof value === 'string' && value.trim()) || reportData.companyProfile.logoBlob)
+        {reportHasCompanyProfile
           ? <div className="print-company-block">{reportData.companyProfile.logoBlob && <img className="print-company-logo" src={companyLogoUrl} alt={tr('Company logo')} />}<div>{reportData.companyProfile.name && <strong className="print-company-name">{reportData.companyProfile.name}</strong>}{reportData.companyProfile.address && <p>{reportData.companyProfile.address}</p>}{[reportData.companyProfile.phone, reportData.companyProfile.email, reportData.companyProfile.website].filter(Boolean).length > 0 && <p>{[reportData.companyProfile.phone, reportData.companyProfile.email, reportData.companyProfile.website].filter(Boolean).join(' · ')}</p>}{reportData.companyProfile.registrationNumber && <p>{tr('Company Registration / Reference Number')}: {reportData.companyProfile.registrationNumber}</p>}</div></div>
           : <div className="print-brand">CONCRETECHECK</div>}
         <div className="print-document-label">{tr('INSPECTION RECORD')}</div><h1>{tr('CONCRETE PRE-POUR INSPECTION REPORT')}</h1>
-        <div className="print-report-meta"><span><strong>{tr('Report reference')}:</strong> {reportData.reportReference || reportData.inspectionInstanceId || tr('Not specified')}</span><span><strong>{tr('Inspection date')}:</strong> {reportDateText}</span></div>
+        <div className="print-report-meta"><span><strong>{tr('Inspection date')}:</strong> {reportDateText}</span></div>
         {sampleReportProfile && <div className="print-sample-profile"><strong>{tr(reportData.sampleReportTitle)}</strong><span>{tr(reportData.sampleReportFocus)}</span></div>}
       </header>
 
@@ -1767,27 +1775,39 @@ export default function App() {
       <section className="print-section"><h2>{tr('2. INSPECTION SUMMARY')}</h2><table className="print-summary-table"><thead><tr><th>{tr('Total items')}</th><th>{tr('OK')}</th><th>{tr('Not OK')}</th><th>{tr('Pending')}</th><th>{tr('N/A')}</th><th>{tr('Progress')}</th></tr></thead><tbody><tr><td>{reportItems.length}</td><td>{reportCounts.ok}</td><td>{reportCounts.failed}</td><td>{reportCounts.pending}</td><td>{reportCounts.na}</td><td>{reportProgress}%</td></tr></tbody></table><div className={`print-overall-status${reportCounts.failed ? ' is-action-required' : ''}`}><strong>{tr('Overall inspection status')}</strong><span>{reportOverallStatus}</span><small>{tr('Recorded status does not constitute project or engineering approval.')}</small></div></section>
 
       <section className="print-section print-checklist-section"><h2>{reportChecklistNumber}. {tr(reportElement).toUpperCase()} {tr('INSPECTION CHECKLIST')}</h2><table className="print-checklist-table"><thead><tr>
-        <th className="print-no">{tr('No.')}</th><th>{tr('Inspection requirement')}</th><th className="print-status">{tr('Status')}</th><th>{tr('Inspection notes')}</th><th>{tr('Corrective action / remarks')}</th>
+        <th className="print-no">{tr('No.')}</th><th>{tr('Inspection requirement')}</th><th className="print-status">{tr('Status')}</th>
       </tr></thead><tbody>
         {reportChecklistGroups.map(group => <Fragment key={`group-${group.category}-${group.items[0]?.index}`}>
           <tr className="print-category-heading" key={`category-${group.category}-${group.items[0]?.index}`}><th colSpan="3" scope="rowgroup">{group.category}</th></tr>
-          {group.items.map(({ item, index }) => <tr className={`print-checklist-item print-checklist-item-${String(item.status || 'Pending').toLowerCase().replace(' ', '-')}`} key={item.id}>
-            <td className="print-no">{String(index + 1).padStart(2, '0')}</td>
-            <td className="print-requirement-cell">
-              <strong>{item.requirement || tr('Not specified')}</strong>
-              {item.criteria && <div className="print-criteria">{item.criteria}</div>}
-              {!CORE_ELEMENTS.includes(reportElement) && <div className="print-standard-reference"><strong>{tr('Standard reference')}:</strong> {tr(standardReferenceFor(reportElement))}</div>}
-              {item.subChecks?.length > 0 && <ul className="print-subchecks">{item.subChecks.map(check => <li key={check.id}><span className={`print-subcheck-mark${check.checked ? ' is-checked' : ''}`}>{check.checked ? '✓' : ''}</span>{check.label}</li>)}</ul>}
-            </td>
-            <td className={`print-status print-status-${String(item.status || 'Pending').toLowerCase().replace(' ', '-')}`}>{tr(item.status || 'Pending')}</td>
-            <td>{[item.notes?.observations || item.remarks, item.notes?.comments].filter(Boolean).join('\n') || '—'}</td>
-            <td>{[...(item.actions || []).map(action => [action.description, action.responsiblePerson && `${tr('Responsible:')} ${action.responsiblePerson}`, action.dueDate && `${tr('Due:')} ${action.dueDate}`].filter(Boolean).join(' · ')), ...(item.correctiveAction && !(item.actions || []).length ? [item.correctiveAction] : [])].filter(Boolean).join('\n') || '—'}</td>
-          </tr>)}
+          {group.items.map(({ item, index }) => {
+            const annotations = getReportItemAnnotations(item)
+            const hasAnnotations = Boolean(annotations.observation || annotations.comments || annotations.actions.length || annotations.legacyAction)
+            return <Fragment key={item.id}>
+              <tr className={`print-checklist-item print-checklist-item-${String(item.status || 'Pending').toLowerCase().replace(' ', '-')}${hasAnnotations ? ' has-print-annotations' : ''}`}>
+                <td className="print-no">{String(index + 1).padStart(2, '0')}</td>
+                <td className="print-requirement-cell">
+                  <strong>{item.requirement || tr('Not specified')}</strong>
+                  {item.criteria && <div className="print-criteria">{item.criteria}</div>}
+                  {!CORE_ELEMENTS.includes(reportElement) && <div className="print-standard-reference"><strong>{tr('Standard reference')}:</strong> {tr(standardReferenceFor(reportElement))}</div>}
+                  {item.subChecks?.length > 0 && <ul className="print-subchecks">{item.subChecks.map(check => <li key={check.id}><span className={`print-subcheck-mark${check.checked ? ' is-checked' : ''}`}>{check.checked ? '✓' : ''}</span>{check.label}</li>)}</ul>}
+                </td>
+                <td className={`print-status print-status-${String(item.status || 'Pending').toLowerCase().replace(' ', '-')}`}>{tr(item.status || 'Pending')}</td>
+              </tr>
+              {hasAnnotations && <tr className="print-checklist-annotation-row"><td className="print-annotations" colSpan="3">
+                <div>
+                  {annotations.observation && <p><strong>{tr('Observation:')}</strong> {annotations.observation}</p>}
+                  {annotations.comments && <p><strong>{tr('Comment:')}</strong> {annotations.comments}</p>}
+                  {annotations.actions.map((action, actionIndex) => <p key={`action-${actionIndex}`}><strong>{tr('Corrective Action')}{action.status ? ` (${tr(action.status)})` : ''}:</strong>{action.description ? ` ${action.description}` : ''}{action.responsiblePerson ? ` · ${tr('Responsible:')} ${action.responsiblePerson}` : ''}{action.dueDate ? ` · ${tr('Due:')} ${action.dueDate}` : ''}</p>)}
+                  {annotations.legacyAction && <p><strong>{tr('Corrective Action')}:</strong> {annotations.legacyAction}</p>}
+                </div>
+              </td></tr>}
+            </Fragment>
+          })}
         </Fragment>)}
       </tbody></table></section>
 
       <section className="print-section print-evidence-section"><h2>{reportEvidenceNumber}. {tr('PHOTO EVIDENCE REGISTER')}</h2>{sampleReportProfile && reportData.sampleEvidenceIntro && <p className="print-sample-evidence-intro">{tr(reportData.sampleEvidenceIntro)}</p>}{reportEvidenceItems.length > 0 ? <div className="print-evidence-register">
-        {reportEvidenceItems.map(({ item, index, observation, comments, actions, legacyAction, photoIds }) => <article className="print-evidence-entry" data-photo-count={photoIds.length} key={`evidence-${item.id}`}>
+        {reportEvidenceItems.map(({ item, index, photoIds }) => <article className="print-evidence-entry" data-photo-count={photoIds.length} key={`evidence-${item.id}`}>
           <header className="print-evidence-reference"><div><strong>{tr('ITEM')} {String(index + 1).padStart(2, '0')}</strong><span>{item.category || tr('GENERAL')}</span></div><p>{item.requirement || tr('Not specified')}</p></header>
           {photoIds.length > 0 && <div className="print-photo-grid" data-photo-count={photoIds.length}>
             {photoIds.map(id => {
@@ -1798,24 +1818,18 @@ export default function App() {
                   event.currentTarget.hidden = true
                   event.currentTarget.parentElement.querySelector('.print-photo-unavailable')?.removeAttribute('hidden')
                 }} /> : <span className="print-photo-unavailable">{tr('Photo unavailable')}</span>}
-                {photo?.printUrl && <figcaption>{photo.caption ? translate(photo.caption, language) : tr('Inspection evidence')}{(evidenceType === 'Before' || evidenceType === 'After') && <span className="print-photo-type">{tr(evidenceType)}</span>}</figcaption>}
+                {photo?.printUrl && <figcaption>{photo.caption || tr('Inspection evidence')}{(evidenceType === 'Before' || evidenceType === 'After') && <span className="print-photo-type">{tr(evidenceType)}</span>}</figcaption>}
                 {photo?.printUrl && <small className="print-photo-unavailable" hidden>{tr('Photo unavailable')}</small>}
               </figure>
             })}
           </div>}
-          {(observation || comments || actions.length > 0 || legacyAction) && <div className="print-evidence-copy">
-            {observation && <p className="print-observation"><strong>{tr('Observation:')}</strong> {observation}</p>}
-            {comments && <p className="print-observation print-observation-comment"><strong>{tr('Comment:')}</strong> {comments}</p>}
-            {actions.map((action, actionIndex) => <p className="print-corrective-action" key={action.id || `${item.id}-action-${actionIndex}`}><strong>{tr('Corrective Action')}{action.status ? ` (${tr(action.status)})` : ''}:</strong> {action.description || '—'}{action.responsiblePerson ? ` · ${tr('Responsible:')} ${action.responsiblePerson}` : ''}{action.dueDate ? ` · ${tr('Due:')} ${action.dueDate}` : ''}</p>)}
-            {legacyAction && <p className="print-corrective-action"><strong>{tr('Corrective Action')}:</strong> {legacyAction}</p>}
-          </div>}
         </article>)}
-      </div> : <p className="print-evidence-empty">{tr('No photo evidence, observations, comments or corrective actions recorded.')}</p>}</section>
+      </div> : <p className="print-evidence-empty">{tr('No photo evidence recorded.')}</p>}</section>
 
       <section className="print-section print-signoff-section">
-        <section className="print-note"><strong>{tr('Inspection note')}</strong><p>{reportData.inspectionNote ? tr(reportData.inspectionNote) : tr('Verify all requirements against the latest approved drawings, project specifications and applicable inspection criteria. This checklist is a recording tool and does not replace project-specific technical approval.')}</p></section>
-        <h2>{reportSignoffNumber}. {tr('INSPECTION SIGN-OFF')}</h2><table className="print-sign-table"><thead><tr><th>{tr('Inspected By')}</th><th>{tr('Reviewed By')}</th><th>{tr('Approved By')}</th></tr></thead><tbody>
-        <tr><td>{reportData.inspector || ' '}{reportData.inspectorDesignation && <small>{reportData.inspectorDesignation}</small>}</td><td>{reportData.reviewer || ' '}</td><td>{reportData.approver || ' '}</td></tr>
+        <section className="print-note"><strong>{tr('Inspection note')}</strong><p>{reportData.inspectionNote || tr('Verify all requirements against the latest approved drawings, project specifications and applicable inspection criteria. This checklist is a recording tool and does not replace project-specific technical approval.')}</p></section>
+        <h2>{reportSignoffNumber}. {tr('INSPECTION SIGN-OFF')}</h2><table className="print-sign-table"><thead><tr><th>{tr('Inspector')}</th><th>{tr('Contractor representative')}</th><th>{tr('Engineer')}</th></tr></thead><tbody>
+        <tr><td>{reportData.inspector || ' '}{reportData.inspectorDesignation && <small>{reportData.inspectorDesignation}</small>}</td><td>{reportData.contractor || ' '}</td><td>{reportData.engineer || ' '}</td></tr>
         <tr><td>{tr('Signature: __________________')}</td><td>{tr('Signature: __________________')}</td><td>{tr('Signature: __________________')}</td></tr>
         <tr><td>{tr('Date: _______________________')}</td><td>{tr('Date: _______________________')}</td><td>{tr('Date: _______________________')}</td></tr>
       </tbody></table></section>

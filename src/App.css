@@ -1379,11 +1379,14 @@ textarea {
 
   .print-photo img {
     display: block;
-    width: 100%;
-    height: 34mm;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 58mm;
+    margin-inline: auto;
     object-fit: contain;
-    background: #f7f9fb;
-    border: .2mm solid #d7e0e8;
+    background: transparent;
+    border: 0;
   }
 
   .print-photo figcaption,
@@ -1461,7 +1464,7 @@ textarea {
   .print-compact .print-corrective-action { margin-top: .5mm; font-size: 6.2pt; }
   .print-compact .print-evidence-entry { padding: 2mm; }
   .print-compact .print-photo-grid { gap: 1mm; }
-  .print-compact .print-photo img { height: 30mm; }
+  .print-compact .print-photo img { max-height: 46mm; }
   .print-compact .print-sign-table tbody tr:first-child td { height: 13mm; }
   .print-compact .print-note { margin-top: 2.5mm; padding: 1.7mm 2mm; }
   .print-compact .print-footer { margin-top: 2.5mm; }
@@ -3130,6 +3133,12 @@ textarea {
 .screen-only .blank-template-preview-header h2 { margin: 4px 0; color: #17324f; font-size: 20px; }
 .screen-only .blank-template-preview-header p { margin: 0; color: #53687b; font-size: 13px; }
 .screen-only .blank-template-preview-content { overflow: auto; padding: 14px 18px; }
+.screen-only .blank-template-project-fields { margin-bottom: 14px; padding: 13px; border: 1px solid #dce5ed; border-radius: 9px; background: #f8fafc; }
+.screen-only .blank-template-project-fields h3 { margin: 0; color: #17324f; font-size: 14px; }
+.screen-only .blank-template-project-fields > p { margin: 4px 0 10px; color: #53687b; font-size: 12px; }
+.screen-only .blank-template-project-fields > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px 12px; }
+.screen-only .blank-template-project-fields label { display: grid; gap: 4px; color: #40576b; font-size: 11px; font-weight: 700; }
+.screen-only .blank-template-project-fields input { width: 100%; min-width: 0; min-height: 36px; padding: 7px 9px; border: 1px solid #cbd6e0; border-radius: 6px; background: #fff; color: #20384f; font: inherit; font-weight: 400; }
 .screen-only .blank-preview-meta { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; margin-bottom: 12px; }
 .screen-only .blank-preview-meta span { min-height: 36px; padding: 8px; border: 1px solid #d8e1e9; background: #fff; color: #52677b; font-size: 12px; }
 .screen-only .blank-preview-checklist { display: grid; gap: 7px; }
@@ -3207,6 +3216,7 @@ textarea {
   .screen-only .blank-template-preview-header { padding: 13px; }
   .screen-only .blank-template-preview-header h2 { font-size: 17px; }
   .screen-only .blank-template-preview-content { padding: 10px; }
+  .screen-only .blank-template-project-fields > div { grid-template-columns: 1fr; }
   .screen-only .blank-preview-meta { grid-template-columns: 1fr; gap: 5px; }
   .screen-only .blank-preview-signatures { grid-template-columns: 1fr; }
   .screen-only .blank-template-preview-actions { padding-bottom: max(10px,env(safe-area-inset-bottom)); }
@@ -3227,24 +3237,28 @@ textarea {
   .print-blank-template table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 8pt; }
   .print-blank-template th,.print-blank-template td { padding: 1.2mm 1.5mm; border: .5pt solid #aebdca; vertical-align: top; }
   .blank-print-project th { width: 19%; background: #f0f4f7; color: #21384d; text-align: left; }
-  .blank-print-project td { width: 31%; height: 8mm; }
+  .blank-print-project td { width: 31%; height: 6.5mm; }
   .blank-print-fill-line { display: block; min-height: 5mm; border-bottom: .4pt solid #8c9cab; }
   .blank-form-table thead { display: table-header-group; }
   .blank-form-table tr { break-inside: avoid; page-break-inside: avoid; }
   .blank-form-no { width: 8mm; text-align: center; }
   .blank-form-result { width: 29mm; }
   .blank-form-remarks { width: 43mm; }
-  .blank-form-table td { height: 24mm; }
+  .blank-form-table td { height: 18mm; }
   .blank-form-requirement strong { display: block; color: #1d3348; font-size: 8pt; line-height: 1.25; }
   .blank-form-requirement p { margin: 1.2mm 0 0; color: #31475c; font-size: 8pt; line-height: 1.3; }
   .blank-status-choice { display: flex; align-items: center; gap: 1.2mm; margin: 1mm 0 2mm; white-space: nowrap; }
   .blank-status-choice i { width: 3.5mm; height: 3.5mm; flex: 0 0 3.5mm; border: .7pt solid #263c50; }
-  .blank-form-remarks span { display: block; min-height: 5.5mm; border-bottom: .4pt solid #aab6c1; }
+  .blank-form-remarks span { display: block; min-height: 4mm; border-bottom: .4pt solid #aab6c1; }
   .blank-print-signatures { break-inside: avoid; page-break-inside: avoid; }
+  .blank-print-notes { break-inside: avoid; page-break-inside: avoid; margin-bottom: 3mm; }
+  .blank-print-notes td { width: 50%; height: auto; }
+  .blank-print-notes td strong { display: block; margin-bottom: 1mm; color: #21384d; }
+  .blank-print-notes td i { display: block; min-height: 6mm; border-bottom: .4pt solid #aab6c1; }
   .blank-print-signatures th { background: #edf2f6; text-align: left; }
-  .blank-print-signatures td { height: 10mm; }
+  .blank-print-signatures td { height: 8.5mm; }
   .blank-print-signatures td span { display: block; color: #52677b; font-size: 6.8pt; }
-  .blank-print-signatures td i { display: block; min-height: 4mm; border-bottom: .4pt solid #8d9baa; }
+  .blank-print-signatures td i { display: block; min-height: 3.5mm; border-bottom: .4pt solid #8d9baa; }
   .blank-print-footer { margin-top: 2mm; padding-top: 1.5mm; border-top: .5pt solid #cbd5df; color: #53677b; font-size: 6.8pt; }
 }
 
@@ -3724,7 +3738,7 @@ textarea {
 }
 
 @media print {
-  .print-header { text-align: left; }
+  .print-report.has-company-profile .print-header { text-align: left; }
   .print-company-block { display: flex; align-items: center; gap: 5mm; margin-bottom: 3mm; padding-bottom: 3mm; border-bottom: .6pt solid #cbd5df; }
   .print-company-logo { width: auto; max-width: 32mm; height: 18mm; object-fit: contain; }
   .print-company-name { display: block; color: #17324f; font-size: 12pt; }
@@ -3738,13 +3752,25 @@ textarea {
   .print-overall-status span { font-weight: 800; }
   .print-overall-status small { grid-column: 1 / -1; color: #52677b; font-size: 6.5pt; }
   .print-overall-status.is-action-required { border-color: #d6a39f; background: #fff4f2; color: #8c2f2a; }
-  .print-checklist-table .print-no { width: 7%; }
-  .print-checklist-table .print-status { width: 12%; min-width: 12%; }
-  .print-checklist-table th:nth-child(4), .print-checklist-table td:nth-child(4) { width: 20%; white-space: pre-line; }
-  .print-checklist-table th:nth-child(5), .print-checklist-table td:nth-child(5) { width: 21%; white-space: pre-line; }
+  .print-checklist-item.has-print-annotations { break-after: avoid; page-break-after: avoid; }
+  .print-checklist-annotation-row { break-inside: avoid-page; page-break-inside: avoid; }
+  .print-checklist-annotation-row > .print-annotations { padding: 1mm 2mm 1.5mm 12mm; border-top: 0; background: #f8fafc; }
+  .print-annotations > div { padding-left: 2mm; border-left: .7pt solid #0d9488; }
+  .print-annotations p { margin: 0 0 1mm; white-space: pre-line; overflow-wrap: anywhere; }
+  .print-annotations p:last-child { margin-bottom: 0; }
   .print-sign-table tbody tr:first-child td { height: 19mm; vertical-align: bottom; }
   .print-sign-table tbody tr:first-child td small { display: block; margin-top: 1mm; color: #536477; font-size: 7pt; }
   .print-overall-status, .print-signoff-section, .print-sign-table { break-inside: avoid-page; page-break-inside: avoid; }
+}
+
+@media print {
+  .blank-print-project td { vertical-align: middle; }
+  .blank-print-fill-line { overflow-wrap: anywhere; }
+  .blank-print-fill-line.has-value { min-height: 8mm; border-bottom: .4pt solid #8c9cab; }
+  .blank-print-company { margin: 0 0 3mm; }
+  .blank-status-choice { margin: .7mm 0 1.2mm; }
+  .blank-form-result { width: 32mm; }
+  .blank-form-remarks { width: 45mm; }
 }
 @media screen and (max-width: 600px) {
   .screen-only .app-shell { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
